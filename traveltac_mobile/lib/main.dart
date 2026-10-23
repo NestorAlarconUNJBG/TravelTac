@@ -2,8 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'data/public_catalog_repository.dart';
 import 'models/poi.dart';
@@ -45,6 +48,8 @@ const _ochre = Color(0xFFC18A35);
 const _charcoal = Color(0xFF38291F);
 const _muted = Color(0xFF786858);
 const _line = Color(0xFFD9C8A7);
+const _nearbyRadiusKm = 25.0;
+const _tacnaCenter = LatLng(-18.014, -70.253);
 
 class TravelTacApp extends StatelessWidget {
   const TravelTacApp({
@@ -100,7 +105,7 @@ class TravelTacApp extends StatelessWidget {
   }
 }
 
-const _pois = [
+const _samplePois = [
   Poi(
     id: 'sample-miculla',
     name: 'Complejo Arqueológico de Miculla',
@@ -142,8 +147,6 @@ const _pois = [
     longitude: -70.253,
   ),
 ];
-
-const _categories = ['Todos', 'Arqueología', 'Historia', 'Arquitectura'];
 
 List<Poi> filterPoisByProximity(
   Iterable<Poi> pois, {
@@ -237,6 +240,8 @@ class _TravelTacHomeState extends State<TravelTacHome> {
   Widget build(BuildContext context) {
     final pages = [
       HomePage(
+        catalogRepository: widget.catalogRepository,
+        configurationError: widget.catalogConfigurationError,
         onSearch: (query) => _openExplore(query: query),
         onExplore: () => _openExplore(),
         onMap: () => setState(() => _tabIndex = 2),
@@ -253,9 +258,13 @@ class _TravelTacHomeState extends State<TravelTacHome> {
         onCategoryChanged: (category) => setState(() => _category = category),
         onPoiTap: _openPoi,
       ),
-      MapPage(onPoiTap: _openPoi),
+      MapPage(
+        catalogRepository: widget.catalogRepository,
+        isActive: _tabIndex == 2,
+        onPoiTap: _openPoi,
+      ),
       DownloadsPage(
-        downloadedPois: _pois
+        downloadedPois: _samplePois
             .where((poi) => _downloadedPois.contains(poi.name))
             .toList(),
         onDownload: (poi) => setState(() => _downloadedPois.add(poi.name)),
@@ -305,8 +314,10 @@ class _TravelTacHomeState extends State<TravelTacHome> {
   }
 }
 
-class HomePage extends StatelessWidget {
+class HomePage extends StatefulWidget {
   const HomePage({
+    required this.catalogRepository,
+    required this.configurationError,
     required this.onSearch,
     required this.onExplore,
     required this.onMap,
@@ -315,6 +326,8 @@ class HomePage extends StatelessWidget {
     super.key,
   });
 
+  final CatalogRepository? catalogRepository;
+  final String? configurationError;
   final ValueChanged<String> onSearch;
   final VoidCallback onExplore;
   final VoidCallback onMap;
@@ -322,8 +335,54 @@ class HomePage extends StatelessWidget {
   final ValueChanged<Poi> onPoiTap;
 
   @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  PublicCatalog? _catalog;
+  String? _catalogError;
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _catalogError = widget.configurationError;
+    _loadCatalog();
+  }
+
+  Future<void> _loadCatalog() async {
+    final repository = widget.catalogRepository;
+    if (repository == null) {
+      setState(() => _isLoading = false);
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+      _catalogError = null;
+    });
+    try {
+      final catalog = await repository.fetchCatalog();
+      if (!mounted) return;
+      setState(() => _catalog = catalog);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _catalogError = 'No se pudo cargar el inicio: $error');
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final featured = _pois.first;
+    final catalog = _catalog;
+    final pois = catalog?.pois ?? const <Poi>[];
+    final categories = catalog?.categories ?? const <String>[];
+    final featured = pois.isEmpty ? null : pois.first;
+    final otherPois = featured == null
+        ? const <Poi>[]
+        : pois.where((poi) => poi.id != featured.id).take(4);
+
     return CustomScrollView(
       slivers: [
         SliverPadding(
@@ -332,77 +391,85 @@ class HomePage extends StatelessWidget {
             delegate: SliverChildListDelegate([
               Row(
                 children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: _clay,
-                      borderRadius: BorderRadius.circular(15),
-                    ),
-                    child: const Icon(
-                      Icons.explore_rounded,
-                      color: _sandLight,
-                      size: 26,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('TU PRÓXIMA AVENTURA', style: _eyebrowStyle),
+                        const SizedBox(height: 3),
+                        Text(
+                          'Descubre Tacna',
+                          style: Theme.of(context).textTheme.headlineMedium,
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 11),
-                  const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'TRAVELTAC',
-                        style: TextStyle(
-                          color: _clayDark,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 1.7,
+                  const SizedBox(width: 12),
+                  Material(
+                    color: _clay,
+                    borderRadius: BorderRadius.circular(16),
+                    child: InkWell(
+                      key: const Key('home-map-button'),
+                      onTap: widget.onMap,
+                      borderRadius: BorderRadius.circular(16),
+                      child: const SizedBox(
+                        width: 50,
+                        height: 50,
+                        child: Icon(
+                          Icons.map_outlined,
+                          color: Colors.white,
+                          size: 24,
                         ),
                       ),
-                      Text(
-                        'Tu guía de Tacna',
-                        style: TextStyle(color: _muted, fontSize: 12),
-                      ),
-                    ],
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    tooltip: 'Explorar puntos de interés',
-                    onPressed: onMap,
-                    icon: const Icon(Icons.map_outlined, color: _clayDark),
+                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: 27),
-              Text('HOLA, VIAJERO', style: _eyebrowStyle),
-              const SizedBox(height: 7),
-              Text(
-                'Descubre Tacna',
-                style: Theme.of(context).textTheme.headlineLarge,
-              ),
-              const SizedBox(height: 7),
+              const SizedBox(height: 8),
               const Text(
-                'Historias, paisajes y cultura en cada camino.',
+                'Historias, paisajes y cultura te esperan.',
                 style: TextStyle(color: _muted, fontSize: 15),
               ),
-              const SizedBox(height: 21),
-              _HomeSearchField(onSubmit: onSearch),
-              const SizedBox(height: 27),
-              _SectionHeading(
-                title: 'Explora por categoría',
-                action: 'Ver todo',
-                onAction: onExplore,
+              const SizedBox(height: 20),
+              Container(
+                padding: const EdgeInsets.fromLTRB(15, 14, 15, 10),
+                decoration: BoxDecoration(
+                  color: _sand,
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '¿Qué te gustaría conocer?',
+                      style: TextStyle(
+                        color: _charcoal,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    _HomeSearchField(onSubmit: widget.onSearch),
+                  ],
+                ),
               ),
-              const SizedBox(height: 13),
+              const SizedBox(height: 23),
+              _SectionHeading(
+                title: 'Explora por interés',
+                action: 'Ver todo',
+                onAction: widget.onExplore,
+              ),
+              const SizedBox(height: 11),
               SizedBox(
                 height: 43,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
-                  itemCount: _categories.length - 1,
+                  itemCount: categories.length,
                   separatorBuilder: (_, _) => const SizedBox(width: 9),
                   itemBuilder: (context, index) {
-                    final category = _categories[index + 1];
+                    final category = categories[index];
                     return ActionChip(
-                      onPressed: () => onCategory(category),
+                      onPressed: () => widget.onCategory(category),
                       avatar: Icon(
                         _categoryIcon(category),
                         size: 17,
@@ -421,34 +488,61 @@ class HomePage extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 27),
-              _SectionHeading(
-                title: 'Un lugar para empezar',
-                action: 'Ver puntos de interés',
-                onAction: onExplore,
-              ),
-              const SizedBox(height: 13),
-              _FeaturedPoiCard(poi: featured, onTap: () => onPoiTap(featured)),
-              const SizedBox(height: 26),
-              _SectionHeading(
-                title: 'También puedes visitar',
-                action: 'Explorar',
-                onAction: onExplore,
-              ),
-              const SizedBox(height: 11),
-              ..._pois
-                  .skip(1)
-                  .map(
+              if (_isLoading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 36),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (_catalogError != null)
+                _CatalogErrorState(
+                  message: _catalogError!,
+                  onRetry: widget.catalogRepository == null
+                      ? null
+                      : _loadCatalog,
+                )
+              else if (featured == null)
+                const _EmptyState(
+                  icon: Icons.travel_explore_rounded,
+                  title: 'Aún no hay puntos para mostrar',
+                  message:
+                      'Cuando haya atractivos publicados, aparecerán aquí.',
+                )
+              else ...[
+                _SectionHeading(
+                  title: 'Un lugar para empezar',
+                  action: 'Ver puntos de interés',
+                  onAction: widget.onExplore,
+                ),
+                const SizedBox(height: 13),
+                _FeaturedPoiCard(
+                  poi: featured,
+                  onTap: () => widget.onPoiTap(featured),
+                ),
+                if (otherPois.isNotEmpty) ...[
+                  const SizedBox(height: 26),
+                  _SectionHeading(
+                    title: 'También puedes visitar',
+                    action: 'Explorar',
+                    onAction: widget.onExplore,
+                  ),
+                  const SizedBox(height: 11),
+                  ...otherPois.map(
                     (poi) => Padding(
                       padding: const EdgeInsets.only(bottom: 10),
-                      child: _PoiListTile(poi: poi, onTap: () => onPoiTap(poi)),
+                      child: _PoiListTile(
+                        poi: poi,
+                        onTap: () => widget.onPoiTap(poi),
+                      ),
                     ),
                   ),
-              const SizedBox(height: 6),
-              const Text(
-                'Contenido de muestra · Próximamente conectado al catálogo turístico.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: _muted, fontSize: 11),
-              ),
+                ],
+                const SizedBox(height: 6),
+                const Text(
+                  'Catálogo público de TravelTac · datos cargados desde Supabase.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: _muted, fontSize: 11),
+                ),
+              ],
             ]),
           ),
         ),
@@ -478,6 +572,7 @@ class _HomeSearchFieldState extends State<_HomeSearchField> {
   @override
   Widget build(BuildContext context) {
     return TextField(
+      key: const Key('home-search'),
       controller: _controller,
       textInputAction: TextInputAction.search,
       onSubmitted: (value) => widget.onSubmit(value.trim()),
@@ -494,15 +589,15 @@ class _HomeSearchFieldState extends State<_HomeSearchField> {
         fillColor: Colors.white,
         contentPadding: const EdgeInsets.symmetric(vertical: 15),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(17),
-          borderSide: const BorderSide(color: _line),
+          borderRadius: BorderRadius.circular(15),
+          borderSide: BorderSide.none,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(17),
-          borderSide: const BorderSide(color: _line),
+          borderRadius: BorderRadius.circular(15),
+          borderSide: BorderSide.none,
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(17),
+          borderRadius: BorderRadius.circular(15),
           borderSide: const BorderSide(color: _clay, width: 1.5),
         ),
       ),
@@ -1047,13 +1142,209 @@ class _ExplorePageState extends State<ExplorePage> {
   );
 }
 
-class MapPage extends StatelessWidget {
-  const MapPage({required this.onPoiTap, super.key});
+class MapPage extends StatefulWidget {
+  const MapPage({
+    required this.catalogRepository,
+    required this.isActive,
+    required this.onPoiTap,
+    super.key,
+  });
 
+  final CatalogRepository? catalogRepository;
+  final bool isActive;
   final ValueChanged<Poi> onPoiTap;
 
   @override
+  State<MapPage> createState() => _MapPageState();
+}
+
+class _MapPageState extends State<MapPage> {
+  final _mapController = MapController();
+  List<Poi> _pois = const [];
+  Position? _currentPosition;
+  StreamSubscription<Position>? _positionSubscription;
+  String? _catalogError;
+  String? _locationError;
+  bool _isLoadingCatalog = true;
+  bool _isLoadingLocation = false;
+  bool _mapReady = false;
+  bool _followLocation = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPois();
+  }
+
+  @override
+  void didUpdateWidget(covariant MapPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) {
+      _startLocationTracking();
+    } else if (!widget.isActive && oldWidget.isActive) {
+      _positionSubscription?.cancel();
+      _positionSubscription = null;
+      _mapReady = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _positionSubscription?.cancel();
+    _mapController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadPois() async {
+    final repository = widget.catalogRepository;
+    if (repository == null) {
+      setState(() {
+        _pois = _samplePois;
+        _isLoadingCatalog = false;
+      });
+      return;
+    }
+
+    try {
+      final catalog = await repository.fetchCatalog();
+      if (!mounted) return;
+      setState(() {
+        _pois = catalog.pois;
+        _catalogError = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _catalogError = 'No se pudieron cargar los puntos: $error';
+      });
+    } finally {
+      if (mounted) setState(() => _isLoadingCatalog = false);
+    }
+  }
+
+  Future<void> _startLocationTracking() async {
+    if (_isLoadingLocation || _positionSubscription != null) return;
+    setState(() {
+      _isLoadingLocation = true;
+      _locationError = null;
+    });
+
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        throw const _LocationUnavailable(
+          'Activa los servicios de ubicación para mostrar tu posición.',
+        );
+      }
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied) {
+        throw const _LocationUnavailable(
+          'Se denegó el permiso de ubicación. Puedes activarlo desde el botón '
+          'de ubicación cuando quieras.',
+        );
+      }
+      if (permission == LocationPermission.deniedForever) {
+        throw const _LocationUnavailable(
+          'El permiso de ubicación está bloqueado. Actívalo en la configuración '
+          'del dispositivo.',
+        );
+      }
+      if (permission != LocationPermission.whileInUse &&
+          permission != LocationPermission.always) {
+        throw const _LocationUnavailable(
+          'No se pudo confirmar el permiso de ubicación del dispositivo.',
+        );
+      }
+
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 20),
+        ),
+      );
+      if (!mounted) return;
+      setState(() {
+        _currentPosition = position;
+        _isLoadingLocation = false;
+      });
+      _moveToPosition(position);
+      _positionSubscription =
+          Geolocator.getPositionStream(
+            locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.high,
+              distanceFilter: 10,
+            ),
+          ).listen(
+            (position) {
+              if (!mounted) return;
+              setState(() {
+                _currentPosition = position;
+                _locationError = null;
+              });
+              _moveToPosition(position);
+            },
+            onError: (Object error) {
+              if (!mounted) return;
+              setState(() {
+                _locationError = 'Se interrumpió el seguimiento GPS: $error';
+                _positionSubscription = null;
+              });
+            },
+          );
+    } on _LocationUnavailable catch (error) {
+      if (!mounted) return;
+      setState(() => _locationError = error.message);
+    } on TimeoutException {
+      if (!mounted) return;
+      setState(() {
+        _locationError =
+            'No se obtuvo la ubicación a tiempo. Comprueba la señal GPS e inténtalo nuevamente.';
+      });
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _locationError =
+            'No se pudo obtener la ubicación: ${error.message ?? error.code}';
+      });
+    } on MissingPluginException {
+      if (!mounted) return;
+      setState(() {
+        _locationError =
+            'La ubicación no está disponible en esta plataforma o entorno.';
+      });
+    } finally {
+      if (mounted) setState(() => _isLoadingLocation = false);
+    }
+  }
+
+  void _moveToPosition(Position position) {
+    if (_mapReady && _followLocation) {
+      _mapController.move(
+        LatLng(position.latitude, position.longitude),
+        _mapController.camera.zoom,
+      );
+    }
+  }
+
+  List<Poi> get _visiblePois {
+    final position = _currentPosition;
+    if (position == null) return _pois;
+    return filterPoisByProximity(
+      _pois,
+      latitude: position.latitude,
+      longitude: position.longitude,
+      radiusKm: _nearbyRadiusKm,
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final position = _currentPosition;
+    final visiblePois = _visiblePois;
+
     return CustomScrollView(
       slivers: [
         SliverPadding(
@@ -1072,46 +1363,88 @@ class MapPage extends StatelessWidget {
                 style: TextStyle(color: _muted, fontSize: 14),
               ),
               const SizedBox(height: 17),
-              _MapPreview(onPoiTap: onPoiTap),
-              const SizedBox(height: 11),
-              Container(
-                padding: const EdgeInsets.all(13),
-                decoration: BoxDecoration(
-                  color: _sand,
-                  borderRadius: BorderRadius.circular(15),
-                ),
-                child: const Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(Icons.my_location_rounded, color: _clayDark, size: 20),
-                    SizedBox(width: 9),
-                    Expanded(
-                      child: Text(
-                        'La ubicación GPS en tiempo real estará disponible al '
-                        'configurar permisos y el servicio de mapas.',
-                        style: TextStyle(
-                          color: _clayDark,
-                          fontSize: 12,
-                          height: 1.4,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+              _InteractiveMap(
+                controller: _mapController,
+                pois: visiblePois,
+                position: position,
+                enabled: widget.isActive,
+                onMapReady: () => _mapReady = true,
+                onPositionChanged: (hasGesture) {
+                  if (hasGesture) _followLocation = false;
+                },
+                onPoiTap: widget.onPoiTap,
               ),
+              const SizedBox(height: 11),
+              if (_locationError != null)
+                _MapMessage(
+                  icon: Icons.location_off_rounded,
+                  message: _locationError!,
+                  actionLabel: 'Reintentar',
+                  onAction: _startLocationTracking,
+                )
+              else
+                _MapMessage(
+                  icon: position == null
+                      ? Icons.my_location_rounded
+                      : Icons.gps_fixed_rounded,
+                  message: position == null
+                      ? 'Activa tu ubicación para ver tu posición en tiempo real '
+                            'y descubrir puntos en un radio de 25 km.'
+                      : 'Ubicación en tiempo real · ${visiblePois.length} '
+                            'puntos en un radio de 25 km.',
+                  actionLabel: _isLoadingLocation
+                      ? 'Localizando…'
+                      : position == null
+                      ? 'Activar ubicación'
+                      : 'Centrar',
+                  onAction: _isLoadingLocation
+                      ? null
+                      : position == null
+                      ? _startLocationTracking
+                      : () {
+                          _followLocation = true;
+                          _moveToPosition(position);
+                        },
+                ),
+              if (_isLoadingCatalog) ...[
+                const SizedBox(height: 12),
+                const LinearProgressIndicator(),
+              ],
+              if (_catalogError != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  _catalogError!,
+                  style: const TextStyle(color: _clayDark, fontSize: 12),
+                ),
+              ],
               const SizedBox(height: 21),
               Text(
-                'Puntos de interés',
+                position == null ? 'Puntos de interés' : 'Puntos cercanos',
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               const SizedBox(height: 11),
-              ..._pois.map(
-                (poi) => Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: _PoiListTile(poi: poi, onTap: () => onPoiTap(poi)),
+              if (visiblePois.isEmpty && !_isLoadingCatalog)
+                const _EmptyState(
+                  icon: Icons.place_outlined,
+                  title: 'No hay puntos de interés cercanos',
+                  message:
+                      'No encontramos atractivos publicados dentro de 25 km '
+                      'de tu ubicación.',
+                )
+              else
+                ...visiblePois.map(
+                  (poi) => Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _PoiListTile(
+                      poi: poi,
+                      onTap: () => widget.onPoiTap(poi),
+                      distanceLabel: position == null
+                          ? null
+                          : '${distanceToPoiKm(poi, latitude: position.latitude, longitude: position.longitude).toStringAsFixed(1)} km',
+                    ),
+                  ),
                 ),
-              ),
-              const _DemoDataNotice(),
+              if (widget.catalogRepository == null) const _DemoDataNotice(),
             ]),
           ),
         ),
@@ -1120,94 +1453,132 @@ class MapPage extends StatelessWidget {
   }
 }
 
-class _MapPreview extends StatelessWidget {
-  const _MapPreview({required this.onPoiTap});
+class _LocationUnavailable implements Exception {
+  const _LocationUnavailable(this.message);
 
+  final String message;
+}
+
+class _InteractiveMap extends StatelessWidget {
+  const _InteractiveMap({
+    required this.controller,
+    required this.pois,
+    required this.position,
+    required this.enabled,
+    required this.onMapReady,
+    required this.onPositionChanged,
+    required this.onPoiTap,
+  });
+
+  final MapController controller;
+  final List<Poi> pois;
+  final Position? position;
+  final bool enabled;
+  final VoidCallback onMapReady;
+  final ValueChanged<bool> onPositionChanged;
   final ValueChanged<Poi> onPoiTap;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 310,
+      height: 360,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: const Color(0xFFE7DFC9),
         borderRadius: BorderRadius.circular(22),
         border: Border.all(color: _line),
       ),
-      child: Stack(
-        children: [
-          const Positioned.fill(child: CustomPaint(painter: _MapPainter())),
-          Positioned(
-            top: 12,
-            left: 12,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.94),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: const Text(
-                'VISTA ESQUEMÁTICA',
-                style: TextStyle(
-                  color: _clayDark,
-                  fontSize: 9,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.8,
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 22,
-            top: 96,
-            child: _MapPin(poi: _pois[0], onTap: () => onPoiTap(_pois[0])),
-          ),
-          Positioned(
-            right: 25,
-            top: 164,
-            child: _MapPin(poi: _pois[1], onTap: () => onPoiTap(_pois[1])),
-          ),
-          Positioned(
-            left: 150,
-            bottom: 43,
-            child: _MapPin(poi: _pois[2], onTap: () => onPoiTap(_pois[2])),
-          ),
-          const Positioned(
-            right: 12,
-            top: 12,
-            child: Icon(Icons.layers_outlined, color: _clayDark),
-          ),
-          Positioned(
-            right: 12,
-            bottom: 12,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.92),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.circle, color: Colors.blueAccent, size: 9),
-                  SizedBox(width: 5),
-                  Text(
-                    'GPS no conectado',
-                    style: TextStyle(color: _muted, fontSize: 10),
+      child: enabled
+          ? Stack(
+              children: [
+                FlutterMap(
+                  mapController: controller,
+                  options: MapOptions(
+                    initialCenter: _tacnaCenter,
+                    initialZoom: 10.5,
+                    minZoom: 4,
+                    maxZoom: 18,
+                    onMapReady: onMapReady,
+                    onPositionChanged: (_, hasGesture) =>
+                        onPositionChanged(hasGesture),
                   ),
-                ],
+                  children: [
+                    TileLayer(
+                      urlTemplate:
+                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                      userAgentPackageName: 'com.example.traveltac_mobile',
+                    ),
+                    MarkerLayer(
+                      markers: [
+                        ...pois.map(
+                          (poi) => Marker(
+                            point: LatLng(poi.latitude, poi.longitude),
+                            width: 140,
+                            height: 66,
+                            alignment: Alignment.topCenter,
+                            child: _PoiMapMarker(
+                              poi: poi,
+                              onTap: () => onPoiTap(poi),
+                            ),
+                          ),
+                        ),
+                        if (position != null)
+                          Marker(
+                            point: LatLng(
+                              position!.latitude,
+                              position!.longitude,
+                            ),
+                            width: 42,
+                            height: 42,
+                            child: const _CurrentLocationMarker(),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+                Positioned(
+                  left: 8,
+                  bottom: 7,
+                  child: Material(
+                    color: Colors.white.withValues(alpha: 0.9),
+                    borderRadius: BorderRadius.circular(5),
+                    child: InkWell(
+                      onTap: _openOpenStreetMapCopyright,
+                      borderRadius: BorderRadius.circular(5),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 3,
+                        ),
+                        child: Text(
+                          '© OpenStreetMap contributors',
+                          style: TextStyle(color: Colors.black87, fontSize: 10),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            )
+          : const ColoredBox(
+              color: Color(0xFFE7DFC9),
+              child: Center(
+                child: Icon(Icons.map_outlined, color: _clayDark, size: 42),
               ),
             ),
-          ),
-        ],
-      ),
     );
   }
 }
 
-class _MapPin extends StatelessWidget {
-  const _MapPin({required this.poi, required this.onTap});
+Future<void> _openOpenStreetMapCopyright() async {
+  await launchUrl(
+    Uri.parse('https://www.openstreetmap.org/copyright'),
+    mode: LaunchMode.externalApplication,
+  );
+}
+
+class _PoiMapMarker extends StatelessWidget {
+  const _PoiMapMarker({required this.poi, required this.onTap});
 
   final Poi poi;
   final VoidCallback onTap;
@@ -1216,15 +1587,14 @@ class _MapPin extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: poi.name,
-      child: InkWell(
+      child: GestureDetector(
         key: ValueKey('map-pin-${poi.name}'),
         onTap: onTap,
-        borderRadius: BorderRadius.circular(30),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              padding: const EdgeInsets.all(8),
+              padding: const EdgeInsets.all(6),
               decoration: BoxDecoration(
                 color: poi.color,
                 shape: BoxShape.circle,
@@ -1232,24 +1602,24 @@ class _MapPin extends StatelessWidget {
                 boxShadow: const [
                   BoxShadow(
                     color: Color(0x33000000),
-                    blurRadius: 8,
-                    offset: Offset(0, 3),
+                    blurRadius: 6,
+                    offset: Offset(0, 2),
                   ),
                 ],
               ),
               child: const Icon(
                 Icons.place_rounded,
-                size: 19,
+                size: 18,
                 color: Colors.white,
               ),
             ),
             Container(
-              constraints: const BoxConstraints(maxWidth: 118),
-              margin: const EdgeInsets.only(top: 3),
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              constraints: const BoxConstraints(maxWidth: 130),
+              margin: const EdgeInsets.only(top: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
               decoration: BoxDecoration(
                 color: Colors.white.withValues(alpha: 0.95),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(6),
               ),
               child: Text(
                 poi.name,
@@ -1269,77 +1639,75 @@ class _MapPin extends StatelessWidget {
   }
 }
 
-class _MapPainter extends CustomPainter {
-  const _MapPainter();
+class _CurrentLocationMarker extends StatelessWidget {
+  const _CurrentLocationMarker();
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final parkPaint = Paint()..color = const Color(0xFFD2DDBB);
-    final roadPaint = Paint()
-      ..color = const Color(0xFFF8F3E7)
-      ..strokeWidth = 13
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
-    final roadEdgePaint = Paint()
-      ..color = const Color(0xFFD7CBB2)
-      ..strokeWidth = 15
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
-
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTWH(size.width * 0.08, size.height * 0.67, 82, 48),
-        const Radius.circular(18),
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0x332196F3),
+        shape: BoxShape.circle,
+        border: Border.all(color: Colors.white, width: 2),
       ),
-      parkPaint,
-    );
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTWH(size.width * 0.67, size.height * 0.12, 72, 48),
-        const Radius.circular(18),
+      child: Center(
+        child: Container(
+          width: 14,
+          height: 14,
+          decoration: BoxDecoration(
+            color: Colors.blue.shade700,
+            shape: BoxShape.circle,
+            border: Border.all(color: Colors.white, width: 2),
+          ),
+        ),
       ),
-      parkPaint,
     );
-    final roads = [
-      Path()
-        ..moveTo(-20, size.height * 0.35)
-        ..cubicTo(
-          size.width * 0.25,
-          size.height * 0.2,
-          size.width * 0.58,
-          size.height * 0.53,
-          size.width + 20,
-          size.height * 0.38,
-        ),
-      Path()
-        ..moveTo(size.width * 0.42, -10)
-        ..cubicTo(
-          size.width * 0.28,
-          size.height * 0.35,
-          size.width * 0.74,
-          size.height * 0.66,
-          size.width * 0.58,
-          size.height + 10,
-        ),
-      Path()
-        ..moveTo(-10, size.height * 0.81)
-        ..cubicTo(
-          size.width * 0.31,
-          size.height * 0.65,
-          size.width * 0.68,
-          size.height * 0.93,
-          size.width + 10,
-          size.height * 0.73,
-        ),
-    ];
-    for (final road in roads) {
-      canvas.drawPath(road, roadEdgePaint);
-      canvas.drawPath(road, roadPaint);
-    }
   }
+}
+
+class _MapMessage extends StatelessWidget {
+  const _MapMessage({
+    required this.icon,
+    required this.message,
+    required this.actionLabel,
+    required this.onAction,
+  });
+
+  final IconData icon;
+  final String message;
+  final String actionLabel;
+  final VoidCallback? onAction;
 
   @override
-  bool shouldRepaint(covariant _MapPainter oldDelegate) => false;
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        color: _sand,
+        borderRadius: BorderRadius.circular(15),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: _clayDark, size: 20),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(
+                color: _clayDark,
+                fontSize: 12,
+                height: 1.4,
+              ),
+            ),
+          ),
+          if (onAction != null)
+            TextButton(onPressed: onAction, child: Text(actionLabel))
+          else
+            Text(actionLabel, style: const TextStyle(color: _muted)),
+        ],
+      ),
+    );
+  }
 }
 
 class DownloadsPage extends StatelessWidget {
@@ -1405,7 +1773,7 @@ class DownloadsPage extends StatelessWidget {
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               const SizedBox(height: 11),
-              ..._pois.map((poi) {
+              ..._samplePois.map((poi) {
                 final isDownloaded = downloadedPois.any(
                   (item) => item.name == poi.name,
                 );
@@ -2100,6 +2468,7 @@ const _eyebrowStyle = TextStyle(
 IconData _categoryIcon(String category) => switch (category) {
   'Arqueología' => Icons.account_balance_rounded,
   'Historia' => Icons.history_edu_rounded,
+  'Naturaleza' => Icons.landscape_rounded,
   'Arquitectura' => Icons.church_rounded,
   _ => Icons.place_rounded,
 };

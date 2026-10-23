@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:traveltac_mobile/data/public_catalog_repository.dart';
@@ -166,7 +167,7 @@ void main() {
     expect(find.text('Complejo Arqueológico de Miculla'), findsNothing);
   });
 
-  testWidgets('home opens the explore tab and filters sample POIs', (
+  testWidgets('home opens the explore tab and filters catalog POIs', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(_testApp());
@@ -174,6 +175,11 @@ void main() {
 
     expect(find.text('Descubre Tacna'), findsOneWidget);
     expect(find.text('Un lugar para empezar'), findsOneWidget);
+    expect(find.byKey(const Key('home-map-button')), findsOneWidget);
+    expect(find.byKey(const Key('home-search')), findsOneWidget);
+    expect(find.text('Historia'), findsOneWidget);
+    expect(find.text('Arqueología'), findsOneWidget);
+    expect(find.text('Arquitectura'), findsOneWidget);
 
     await tester.tap(find.text('Explorar').last);
     await tester.pumpAndSettle();
@@ -197,6 +203,38 @@ void main() {
     expect(find.text('1 atractivo'), findsOneWidget);
     expect(find.text('Monumento al Alto de la Alianza'), findsOneWidget);
     expect(find.text('Complejo Arqueológico de Miculla'), findsNothing);
+  });
+
+  testWidgets('home loads recommendations and categories from its repository', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      TravelTacApp(catalogRepository: _SinglePoiRepository()),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Museo desde Supabase'), findsOneWidget);
+    expect(find.text('Cultura local'), findsOneWidget);
+    expect(find.text('Complejo Arqueológico de Miculla'), findsNothing);
+
+    await tester.tap(find.text('Cultura local').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Explorar Tacna'), findsOneWidget);
+    expect(find.text('Museo desde Supabase'), findsOneWidget);
+  });
+
+  testWidgets('home presents its map, search, and quick category actions', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(_testApp());
+    await tester.pumpAndSettle();
+
+    expect(find.text('Descubre Tacna'), findsOneWidget);
+    expect(find.byKey(const Key('home-map-button')), findsOneWidget);
+    expect(find.byKey(const Key('home-search')), findsOneWidget);
+    expect(find.text('Historia'), findsOneWidget);
+    expect(find.text('Naturaleza'), findsOneWidget);
+    expect(find.text('Arquitectura'), findsOneWidget);
   });
 
   testWidgets('a POI opens its detail page', (WidgetTester tester) async {
@@ -229,7 +267,8 @@ void main() {
     await tester.tap(find.text('Mapa').last);
     await tester.pumpAndSettle();
     expect(find.text('Mapa de Tacna'), findsOneWidget);
-    expect(find.text('GPS no conectado'), findsOneWidget);
+    expect(find.byType(FlutterMap), findsOneWidget);
+    expect(find.text('© OpenStreetMap contributors'), findsOneWidget);
 
     final mapPin = find.byKey(
       const ValueKey('map-pin-Complejo Arqueológico de Miculla'),
