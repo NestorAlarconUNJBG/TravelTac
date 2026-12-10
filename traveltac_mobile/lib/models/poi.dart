@@ -12,15 +12,48 @@ class Poi {
     required this.latitude,
     required this.longitude,
     this.featured = false,
+    this.story,
+    this.coverImageUrl,
+    this.audioUrl,
+    this.supplementaryImageUrls = const [],
   });
 
   factory Poi.fromSupabase(
     Map<String, dynamic> row, {
     required String categoryName,
+    Iterable<Map<String, dynamic>> mediaRows = const [],
   }) {
     final latitude = _coordinate(row['latitud'], 'latitud', -90, 90);
     final longitude = _coordinate(row['longitud'], 'longitud', -180, 180);
     final category = categoryName.isEmpty ? 'Sin categoría' : categoryName;
+    String? coverImageUrl;
+    String? audioUrl;
+    final supplementaryImageUrls = <String>[];
+
+    for (final media in mediaRows) {
+      final url = _optionalText(media['url_storage']);
+      if (url == null) continue;
+
+      final type = _normalizedMediaValue(media['tipo']);
+      final title = _normalizedMediaValue(media['titulo']);
+      final isAudio = type.contains('audio');
+      final isCover = !isAudio &&
+          (type.contains('portada') || title == 'portada');
+      final isImage =
+          type.contains('imagen') ||
+          type.contains('image') ||
+          type.contains('foto') ||
+          type.contains('photo') ||
+          type.contains('complementaria');
+
+      if (isAudio) {
+        audioUrl ??= url;
+      } else if (isCover) {
+        coverImageUrl ??= url;
+      } else if (isImage) {
+        supplementaryImageUrls.add(url);
+      }
+    }
 
     return Poi(
       id: _requiredText(row['id'], 'id'),
@@ -30,8 +63,11 @@ class Poi {
           '(${latitude.toStringAsFixed(4)}, ${longitude.toStringAsFixed(4)})',
       description:
           _optionalText(row['descripcion_corta']) ??
-          _optionalText(row['historia_completa']) ??
           'Este atractivo aún no tiene una descripción publicada.',
+      story: _optionalText(row['historia_completa']),
+      coverImageUrl: coverImageUrl,
+      audioUrl: audioUrl,
+      supplementaryImageUrls: supplementaryImageUrls,
       icon: _categoryIcon(category),
       color: _categoryColor(category),
       latitude: latitude,
@@ -49,6 +85,10 @@ class Poi {
   final double latitude;
   final double longitude;
   final bool featured;
+  final String? story;
+  final String? coverImageUrl;
+  final String? audioUrl;
+  final List<String> supplementaryImageUrls;
 }
 
 String _requiredText(dynamic value, String fieldName) {
@@ -65,6 +105,15 @@ String? _optionalText(dynamic value) {
   final text = value?.toString().trim();
   return text == null || text.isEmpty ? null : text;
 }
+
+String _normalizedMediaValue(dynamic value) => (value?.toString() ?? '')
+    .trim()
+    .toLowerCase()
+    .replaceAll('á', 'a')
+    .replaceAll('é', 'e')
+    .replaceAll('í', 'i')
+    .replaceAll('ó', 'o')
+    .replaceAll('ú', 'u');
 
 double _coordinate(dynamic value, String fieldName, double min, double max) {
   final coordinate = double.tryParse(value.toString());

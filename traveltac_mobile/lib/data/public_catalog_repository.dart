@@ -33,6 +33,26 @@ class SupabaseCatalogRepository implements CatalogRepository {
           .eq('estado_publicacion', 'publicado')
           .order('nombre'),
     );
+    final mediaRows = poiRows.isEmpty
+        ? const <Map<String, dynamic>>[]
+        : await _fetchAll(
+            _client
+                .from('multimedia')
+                .select(
+                  'id, poi_id, tipo, titulo, url_storage, duracion_segundos',
+                )
+                .inFilter(
+                  'poi_id',
+                  poiRows.map((row) => row['id']).toList(),
+                )
+                .order('id'),
+          );
+    final mediaByPoiId = <String, List<Map<String, dynamic>>>{};
+    for (final media in mediaRows) {
+      final poiId = media['poi_id']?.toString();
+      if (poiId == null) continue;
+      mediaByPoiId.putIfAbsent(poiId, () => []).add(media);
+    }
 
     final categoryNamesById = <String, String>{};
     final categoryNames = <String>[];
@@ -49,6 +69,7 @@ class SupabaseCatalogRepository implements CatalogRepository {
       return Poi.fromSupabase(
         row,
         categoryName: categoryNamesById[categoryId] ?? '',
+        mediaRows: mediaByPoiId[row['id']?.toString()] ?? const [],
       );
     }).toList();
 
