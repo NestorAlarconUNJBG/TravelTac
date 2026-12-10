@@ -43,7 +43,7 @@ if (-not $flutter) {
 }
 
 Set-Location $PSScriptRoot
-& $flutter.Source run `
+& $flutter.Source run -d chrome `
     "--dart-define=SUPABASE_URL=$($settings['VITE_SUPABASE_URL'])" `
     "--dart-define=SUPABASE_ANON_KEY=$($settings['VITE_SUPABASE_ANON_KEY'])" `
     @FlutterArgs

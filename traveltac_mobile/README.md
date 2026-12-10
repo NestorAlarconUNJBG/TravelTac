@@ -18,4 +18,8 @@ La clave anon/publishable es pública y visible en la app; las políticas RLS co
 
 La sección **Explorar** obtiene categorías y puntos de `public.categorias` y `public.puntos_interes`. Solo presenta registros con `estado_publicacion = 'publicado'`; búsqueda por nombre, categoría y proximidad se aplican a ese catálogo. La proximidad usa las coordenadas guardadas en Supabase y solicita ubicación al dispositivo solo cuando se activa el filtro.
 
+La pantalla **Inicio** obtiene sus categorías, recomendación y otros puntos del mismo catálogo publicado de Supabase. Si el catálogo está vacío o no se puede cargar, muestra ese estado sin sustituirlo por datos de muestra.
+
+La sección **Mapa** muestra los puntos publicados de Supabase sobre un mapa interactivo de OpenStreetMap. Al abrirla, solicita permiso para seguir la ubicación del turista en tiempo real y muestra los atractivos dentro de 25 km; el botón de ubicación permite volver a centrar el mapa. Los mosaicos del mapa requieren conexión a internet.
+
 Si faltan las variables de configuración, reinicia la app con los `--dart-define` indicados. Si Supabase no responde o las políticas RLS bloquean la lectura, Explorar muestra el error y permite reintentar; no sustituye el catálogo con datos de ejemplo.
