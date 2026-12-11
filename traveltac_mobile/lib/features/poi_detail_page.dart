@@ -8,6 +8,7 @@ class PoiDetailPage extends StatefulWidget {
     required this.isDownloaded,
     required this.onDownload,
     this.reviewRepository,
+    this.usageStatisticsRepository,
     super.key,
   });
 
@@ -15,6 +16,7 @@ class PoiDetailPage extends StatefulWidget {
   final bool isDownloaded;
   final VoidCallback onDownload;
   final ReviewRepository? reviewRepository;
+  final UsageStatisticsRepository? usageStatisticsRepository;
 
   @override
   State<PoiDetailPage> createState() => _PoiDetailPageState();
@@ -50,6 +52,9 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
     super.initState();
     _isDownloaded = widget.isDownloaded;
     if (widget.reviewRepository != null) unawaited(_loadReviews());
+    if (widget.usageStatisticsRepository != null) {
+      unawaited(_recordPoiView());
+    }
     unawaited(_loadCachedAudio());
     _audioStateSubscription = _audioPlayer.onPlayerStateChanged.listen((state) {
       if (!mounted) return;
@@ -147,6 +152,11 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
         if (!mounted) return;
         setState(() => _audioGuideStatus = _AudioGuideStatus.loading);
         await _audioPlayer.play(DeviceFileSource(audioFile.path));
+        final statisticsRepository = widget.usageStatisticsRepository;
+        final multimediaId = widget.poi.audioMultimediaId;
+        if (statisticsRepository != null && multimediaId != null) {
+          unawaited(_recordAudioPlayback(multimediaId));
+        }
       }
     } on Exception catch (error) {
       if (!mounted) return;
@@ -157,6 +167,32 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
     } finally {
       _isPreparingAudio = false;
       if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _recordPoiView() async {
+    final repository = widget.usageStatisticsRepository;
+    if (repository == null) return;
+    try {
+      await repository.recordPoiView(widget.poi.id);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo registrar la visita: $error')),
+      );
+    }
+  }
+
+  Future<void> _recordAudioPlayback(String multimediaId) async {
+    final repository = widget.usageStatisticsRepository;
+    if (repository == null) return;
+    try {
+      await repository.recordAudioPlayback(multimediaId);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo registrar la reproducción: $error')),
+      );
     }
   }
 

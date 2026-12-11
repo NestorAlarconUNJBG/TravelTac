@@ -15,12 +15,14 @@ class TravelTacApp extends StatelessWidget {
   const TravelTacApp({
     this.catalogRepository,
     this.reviewRepository,
+    this.usageStatisticsRepository,
     this.catalogConfigurationError,
     super.key,
   });
 
   final CatalogRepository? catalogRepository;
   final ReviewRepository? reviewRepository;
+  final UsageStatisticsRepository? usageStatisticsRepository;
   final String? catalogConfigurationError;
 
   @override
@@ -62,6 +64,7 @@ class TravelTacApp extends StatelessWidget {
       home: TravelTacHome(
         catalogRepository: catalogRepository,
         reviewRepository: reviewRepository,
+        usageStatisticsRepository: usageStatisticsRepository,
         catalogConfigurationError: catalogConfigurationError,
       ),
     );

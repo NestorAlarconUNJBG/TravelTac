@@ -6,6 +6,7 @@ Aplicación turística Flutter para explorar atractivos publicados de Tacna.
 
 1. Configura el proyecto de Supabase y ejecuta primero `../web-app/supabase/pois_setup.sql`.
 2. Ejecuta `../web-app/supabase/public_catalog_read.sql` en Supabase SQL Editor. La política habilita solo lectura pública de POI publicados y sus categorías; mantiene las operaciones de categorías limitadas a administradores activos.
+3. Ejecuta `../web-app/supabase/usage_stats_setup.sql` para habilitar el registro de vistas y reproducciones. El script requiere las tablas base y la función `traveltac_is_active_admin()` que crea `pois_setup.sql`.
 3. Desde PowerShell, inicia la app con el lanzador que lee las variables ya configuradas en `web-app/.env`:
 
 ```powershell
@@ -33,3 +34,5 @@ El mapa descargable usa mosaicos vectoriales de OpenFreeMap/OpenMapTiles, con da
 Para probar el mapa sin GPS, ejecútalo con `--dart-define=SIMULATE_LOCATION=true`. El mapa usará la posición `-17.8753113, -70.1041246` y un zoom de 17.5 (casi el máximo de 18). Combina esta opción con los `--dart-define` de Supabase si vas a usar el catálogo remoto.
 
 Si faltan las variables de configuración, reinicia la app con los `--dart-define` indicados. Si Supabase no responde o las políticas RLS bloquean la lectura, Explorar muestra el error y permite reintentar; no sustituye el catálogo con datos de ejemplo.
+
+Al abrir una ficha se registra una vista diaria del atractivo. Al iniciar la audioguía principal se registra una reproducción diaria para ese archivo multimedia y para su atractivo. Estos eventos requieren conexión a Supabase; las reproducciones individuales por archivo comienzan después de habilitar `usage_stats_setup.sql`.

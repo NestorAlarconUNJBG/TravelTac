@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   AudioLines,
+  BarChart3,
   ClipboardList,
   LogOut,
   MapPin,
@@ -20,6 +21,7 @@ const sections = [
   { to: '/admin/usuarios', label: 'Usuarios', icon: UsersRound, superAdminOnly: true },
   { to: '/admin/multimedia', label: 'Multimedia y audioguías', icon: AudioLines },
   { to: '/admin/resenas', label: 'Reseñas', icon: MessageSquareText },
+  { to: '/admin/reportes-uso', label: 'Reportes de uso', icon: BarChart3 },
   { to: '/admin/auditoria', label: 'Auditoría y Bitácora', icon: ClipboardList },
   { to: '/admin/perfil', label: 'Perfil', icon: UserRound },
 ];
