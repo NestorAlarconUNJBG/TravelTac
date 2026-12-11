@@ -16,6 +16,7 @@ class Poi {
     this.story,
     this.coverImageUrl,
     this.audioUrl,
+    this.audioMultimediaId,
     this.audioUrls = const [],
     this.imageUrls = const [],
     this.mediaAssets = const [],
@@ -33,6 +34,7 @@ class Poi {
     final geofenceRadiusMeters = _geofenceRadius(row['radio_geocerca_m']);
     final category = categoryName.isEmpty ? 'Sin categoría' : categoryName;
     String? coverImageUrl;
+    String? audioMultimediaId;
     final audioUrls = <String>[];
     final imageUrls = <String>[];
     final mediaAssets = <PoiMediaAsset>[];
@@ -57,6 +59,7 @@ class Poi {
       if (isAudio) {
         if (!audioUrls.contains(url)) {
           audioUrls.add(url);
+          audioMultimediaId ??= _optionalText(media['id']);
           mediaAssets.add(PoiMediaAsset(url: url, type: PoiMediaType.audio));
         }
       } else if (isCover || isImage) {
@@ -84,6 +87,7 @@ class Poi {
       story: _optionalText(row['historia_completa']),
       coverImageUrl: coverImageUrl,
       audioUrl: audioUrls.isEmpty ? null : audioUrls.first,
+      audioMultimediaId: audioMultimediaId,
       audioUrls: audioUrls,
       imageUrls: imageUrls,
       mediaAssets: mediaAssets,
@@ -112,6 +116,7 @@ class Poi {
       story: _optionalText(json['story']),
       coverImageUrl: _optionalText(json['coverImageUrl']),
       audioUrl: _optionalText(json['audioUrl']),
+      audioMultimediaId: _optionalText(json['audioMultimediaId']),
       audioUrls: _textList(json['audioUrls']),
       imageUrls: _textList(json['imageUrls']),
       mediaAssets: _mediaAssetList(json['mediaAssets']),
@@ -134,6 +139,7 @@ class Poi {
   final String? story;
   final String? coverImageUrl;
   final String? audioUrl;
+  final String? audioMultimediaId;
   final List<String> audioUrls;
   final List<String> imageUrls;
   final List<PoiMediaAsset> mediaAssets;
@@ -174,6 +180,7 @@ class Poi {
     story: story,
     coverImageUrl: coverImageUrl,
     audioUrl: audioUrl,
+    audioMultimediaId: audioMultimediaId,
     audioUrls: audioUrls,
     imageUrls: imageUrls,
     mediaAssets: mediaAssets,
@@ -194,6 +201,7 @@ class Poi {
     'story': story,
     'coverImageUrl': coverImageUrl,
     'audioUrl': audioUrl,
+    'audioMultimediaId': audioMultimediaId,
     'audioUrls': audioUrls,
     'imageUrls': imageUrls,
     'mediaAssets': mediaAssets.map((asset) => asset.toJson()).toList(),

@@ -18,6 +18,7 @@ import 'package:vector_tile_renderer/vector_tile_renderer.dart'
 import 'data/public_catalog_repository.dart';
 import 'data/offline_package_manager.dart';
 import 'data/review_repository.dart';
+import 'data/usage_statistics_repository.dart';
 import 'models/poi.dart';
 import 'utils/offline_asset_store.dart';
 import 'utils/poi_geofence_tracker.dart';
@@ -41,6 +42,7 @@ Future<void> main() async {
   const supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
   CatalogRepository? catalogRepository;
   ReviewRepository? reviewRepository;
+  UsageStatisticsRepository? usageStatisticsRepository;
   String? configurationError;
 
   if (supabaseUrl.isEmpty || supabaseAnonKey.isEmpty) {
@@ -53,12 +55,16 @@ Future<void> main() async {
     );
     catalogRepository = SupabaseCatalogRepository(Supabase.instance.client);
     reviewRepository = SupabaseReviewRepository(Supabase.instance.client);
+    usageStatisticsRepository = UsageStatisticsRepository(
+      Supabase.instance.client,
+    );
   }
 
   runApp(
     TravelTacApp(
       catalogRepository: catalogRepository,
       reviewRepository: reviewRepository,
+      usageStatisticsRepository: usageStatisticsRepository,
       catalogConfigurationError: configurationError,
     ),
   );

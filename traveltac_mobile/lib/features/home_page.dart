@@ -6,12 +6,14 @@ class TravelTacHome extends StatefulWidget {
   const TravelTacHome({
     this.catalogRepository,
     this.reviewRepository,
+    this.usageStatisticsRepository,
     this.catalogConfigurationError,
     super.key,
   });
 
   final CatalogRepository? catalogRepository;
   final ReviewRepository? reviewRepository;
+  final UsageStatisticsRepository? usageStatisticsRepository;
   final String? catalogConfigurationError;
 
   @override
@@ -70,6 +72,7 @@ class _TravelTacHomeState extends State<TravelTacHome> {
           isDownloaded: offlinePoi != null,
           onDownload: _startOfflinePackageDownload,
           reviewRepository: widget.reviewRepository,
+          usageStatisticsRepository: widget.usageStatisticsRepository,
         ),
       ),
     );

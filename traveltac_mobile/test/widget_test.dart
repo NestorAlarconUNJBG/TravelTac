@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:traveltac_mobile/data/public_catalog_repository.dart';
 import 'package:traveltac_mobile/data/review_repository.dart';
+import 'package:traveltac_mobile/data/usage_statistics_repository.dart';
 import 'package:traveltac_mobile/main.dart';
 import 'package:traveltac_mobile/utils/poi_geofence_tracker.dart';
 
@@ -131,12 +132,29 @@ class _TestReviewRepository implements ReviewRepository {
   }
 }
 
+class _TestUsageStatisticsRepository implements UsageStatisticsRepository {
+  String? viewedPoiId;
+  String? playedMultimediaId;
+
+  @override
+  Future<void> recordPoiView(String poiId) async {
+    viewedPoiId = poiId;
+  }
+
+  @override
+  Future<void> recordAudioPlayback(String multimediaId) async {
+    playedMultimediaId = multimediaId;
+  }
+}
+
 Widget _testApp({
   String? configurationError,
   ReviewRepository? reviewRepository,
+  UsageStatisticsRepository? usageStatisticsRepository,
 }) => TravelTacApp(
   catalogRepository: _TestCatalogRepository(),
   reviewRepository: reviewRepository,
+  usageStatisticsRepository: usageStatisticsRepository,
   catalogConfigurationError: configurationError,
 );
 
@@ -201,15 +219,25 @@ void main() {
   });
 
   test('Supabase POI rows are mapped to searchable catalog entries', () {
-    final poi = Poi.fromSupabase(const {
-      'id': 42,
-      'nombre': 'Atractivo remoto',
-      'descripcion_corta': 'Descripción publicada.',
-      'historia_completa': 'Historia completa.',
-      'latitud': '-18.01',
-      'longitud': '-70.25',
-      'radio_geocerca_m': 125,
-    }, categoryName: 'Historia');
+    final poi = Poi.fromSupabase(
+      const {
+        'id': 42,
+        'nombre': 'Atractivo remoto',
+        'descripcion_corta': 'Descripción publicada.',
+        'historia_completa': 'Historia completa.',
+        'latitud': '-18.01',
+        'longitud': '-70.25',
+        'radio_geocerca_m': 125,
+      },
+      categoryName: 'Historia',
+      mediaRows: const [
+        {
+          'id': 87,
+          'tipo': 'audio',
+          'url_storage': 'https://example.test/audioguia.mp3',
+        },
+      ],
+    );
 
     expect(poi.id, '42');
     expect(poi.name, 'Atractivo remoto');
@@ -218,6 +246,8 @@ void main() {
     expect(poi.latitude, -18.01);
     expect(poi.longitude, -70.25);
     expect(poi.geofenceRadiusMeters, 125);
+    expect(poi.audioMultimediaId, '87');
+    expect(Poi.fromOfflineJson(poi.toOfflineJson()).audioMultimediaId, '87');
   });
 
   test('geofence tracker notifies once per entry and allows re-entry', () {
@@ -378,7 +408,10 @@ void main() {
   });
 
   testWidgets('a POI opens its detail page', (WidgetTester tester) async {
-    await tester.pumpWidget(_testApp());
+    final usageRepository = _TestUsageStatisticsRepository();
+    await tester.pumpWidget(
+      _testApp(usageStatisticsRepository: usageRepository),
+    );
     await tester.pumpAndSettle();
 
     final featuredPoi = find.text('Complejo Arqueológico de Miculla').first;
@@ -388,6 +421,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Sobre este lugar'), findsOneWidget);
+    expect(usageRepository.viewedPoiId, 'test-miculla');
     expect(
       find.text(
         'Un paisaje de petroglifos, caminos antiguos y '
