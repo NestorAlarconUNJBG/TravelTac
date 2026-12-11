@@ -6,6 +6,7 @@ import {
   LogOut,
   MapPin,
   Menu,
+  MessageSquareText,
   Tags,
   UsersRound,
   UserRound,
@@ -18,6 +19,7 @@ const sections = [
   { to: '/admin/categorias', label: 'Categorías', icon: Tags },
   { to: '/admin/usuarios', label: 'Usuarios', icon: UsersRound, superAdminOnly: true },
   { to: '/admin/multimedia', label: 'Multimedia y audioguías', icon: AudioLines },
+  { to: '/admin/resenas', label: 'Reseñas', icon: MessageSquareText },
   { to: '/admin/auditoria', label: 'Auditoría y Bitácora', icon: ClipboardList },
   { to: '/admin/perfil', label: 'Perfil', icon: UserRound },
 ];

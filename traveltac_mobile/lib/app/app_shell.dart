@@ -14,11 +14,13 @@ const _tacnaCenter = LatLng(-18.014, -70.253);
 class TravelTacApp extends StatelessWidget {
   const TravelTacApp({
     this.catalogRepository,
+    this.reviewRepository,
     this.catalogConfigurationError,
     super.key,
   });
 
   final CatalogRepository? catalogRepository;
+  final ReviewRepository? reviewRepository;
   final String? catalogConfigurationError;
 
   @override
@@ -59,6 +61,7 @@ class TravelTacApp extends StatelessWidget {
       ),
       home: TravelTacHome(
         catalogRepository: catalogRepository,
+        reviewRepository: reviewRepository,
         catalogConfigurationError: catalogConfigurationError,
       ),
     );

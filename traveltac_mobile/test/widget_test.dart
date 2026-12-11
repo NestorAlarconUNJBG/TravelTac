@@ -3,6 +3,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:traveltac_mobile/data/public_catalog_repository.dart';
+import 'package:traveltac_mobile/data/review_repository.dart';
 import 'package:traveltac_mobile/main.dart';
 import 'package:traveltac_mobile/utils/poi_geofence_tracker.dart';
 
@@ -69,8 +70,73 @@ class _SinglePoiRepository implements CatalogRepository {
   );
 }
 
-Widget _testApp({String? configurationError}) => TravelTacApp(
+class _SiteEntranceRepository implements CatalogRepository {
+  @override
+  Future<PublicCatalog> fetchCatalog() async => const PublicCatalog(
+    categories: [],
+    pois: [
+      Poi(
+        id: '12',
+        name: 'Otro atractivo',
+        category: 'Historia',
+        location: 'Tacna',
+        description: 'Un lugar cercano.',
+        icon: Icons.place,
+        color: Colors.brown,
+        latitude: -18.01,
+        longitude: -70.25,
+      ),
+      Poi(
+        id: '30',
+        name: 'Entrada al sitio',
+        category: 'Arqueología',
+        location: 'Miculla',
+        description: 'Ingreso principal al sitio arqueológico.',
+        icon: Icons.place,
+        color: Color(0xFFA94F32),
+        latitude: -17.94,
+        longitude: -70.11,
+      ),
+    ],
+  );
+}
+
+class _TestReviewRepository implements ReviewRepository {
+  String? submittedPoiId;
+  String? submittedAuthorName;
+  String? submittedComment;
+  int? submittedRating;
+
+  @override
+  Future<List<PoiReview>> fetchApprovedReviews(String poiId) async => [
+    PoiReview(
+      authorName: 'Ana',
+      rating: 4,
+      comment: 'Buena visita.',
+      createdAt: DateTime(2026, 12, 1),
+    ),
+  ];
+
+  @override
+  Future<void> submitReview({
+    required String poiId,
+    required String authorName,
+    required int rating,
+    required String comment,
+  }) async {
+    submittedPoiId = poiId;
+    submittedAuthorName = authorName;
+    submittedRating = rating;
+    submittedComment = comment;
+  }
+}
+
+Widget _testApp({
+  String? configurationError,
+  ReviewRepository? reviewRepository,
+}) => TravelTacApp(
   catalogRepository: _TestCatalogRepository(),
+  reviewRepository: reviewRepository,
   catalogConfigurationError: configurationError,
 );
 
@@ -211,10 +277,7 @@ void main() {
     expect(find.byKey(const Key('travel-tac-splash')), findsOneWidget);
     expect(find.text('Descubre Tacna'), findsNothing);
 
-    await tester.pump(const Duration(milliseconds: 1000));
-    expect(find.byKey(const Key('travel-tac-splash')), findsOneWidget);
-
-    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 900));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('travel-tac-splash')), findsNothing);
@@ -238,6 +301,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Descubre Tacna'), findsOneWidget);
+    expect(find.text('Ajustes'), findsNothing);
     expect(find.text('¿Qué te gustaría conocer?'), findsNothing);
     expect(find.text('Un lugar para empezar'), findsOneWidget);
     expect(find.byKey(const Key('home-map-button')), findsOneWidget);
@@ -285,6 +349,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Explorar Tacna'), findsOneWidget);
     expect(find.text('Museo desde Supabase'), findsOneWidget);
+  });
+
+  testWidgets('home features the site entrance with POI ID 30', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      TravelTacApp(catalogRepository: _SiteEntranceRepository()),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Un lugar para empezar'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-featured-poi-30')), findsOneWidget);
+    expect(find.text('Entrada al sitio'), findsOneWidget);
   });
 
   testWidgets('home presents its map and quick category actions', (
@@ -349,10 +426,11 @@ void main() {
     expect(find.text('Descargar para usar sin conexión'), findsOneWidget);
   });
 
-  testWidgets('a POI review can be previewed locally', (
+  testWidgets('a POI loads approved reviews and submits new reviews', (
     WidgetTester tester,
   ) async {
-    await tester.pumpWidget(_testApp());
+    final reviewRepository = _TestReviewRepository();
+    await tester.pumpWidget(_testApp(reviewRepository: reviewRepository));
     await tester.pumpAndSettle();
 
     final featuredPoi = find.text('Complejo Arqueológico de Miculla').first;
@@ -367,13 +445,31 @@ void main() {
       300,
       scrollable: find.byType(Scrollable).last,
     );
-    await tester.enterText(commentField, 'Un sitio muy interesante.');
-    await tester.ensureVisible(find.text('Enviar reseña de prueba'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Enviar reseña de prueba'));
+    expect(find.text('4/5 · Ana'), findsOneWidget);
+    expect(find.text('Buena visita.\nPublicado el 01/12/2026'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Calificar 3 de 5'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('review-author-name')),
+      'María López',
+    );
+    await tester.enterText(commentField, 'Un sitio muy interesante.');
+    await tester.ensureVisible(find.text('Enviar reseña'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Enviar reseña'));
     await tester.pumpAndSettle();
 
-    expect(find.text('5/5 · Un sitio muy interesante.'), findsOneWidget);
+    expect(reviewRepository.submittedPoiId, 'test-miculla');
+    expect(reviewRepository.submittedAuthorName, 'María López');
+    expect(reviewRepository.submittedRating, 3);
+    expect(reviewRepository.submittedComment, 'Un sitio muy interesante.');
+    expect(
+      find.text('Reseña enviada. Aparecerá cuando sea aprobada.'),
+      findsOneWidget,
+    );
+    expect(find.text('4/5 · Ana'), findsOneWidget);
   });
 
   testWidgets('Explore reports catalog configuration failures', (

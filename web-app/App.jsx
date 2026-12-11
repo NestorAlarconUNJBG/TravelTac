@@ -17,6 +17,8 @@ const CategoriesPage = lazy(() => import('./src/features/categories/CategoriesPa
   .then(({ CategoriesPage: page }) => ({ default: page })));
 const UsersPage = lazy(() => import('./src/features/users/UsersPage')
   .then(({ UsersPage: page }) => ({ default: page })));
+const ReviewsPage = lazy(() => import('./src/features/reviews/ReviewsPage')
+  .then(({ ReviewsPage: page }) => ({ default: page })));
 
 export default function App() {
   return (
@@ -69,6 +71,14 @@ export default function App() {
                 element={(
                   <Suspense fallback={<div className="audit-empty" role="status">Cargando auditoría...</div>}>
                     <AuditPage />
+                  </Suspense>
+                )}
+              />
+              <Route
+                path="resenas"
+                element={(
+                  <Suspense fallback={<div className="audit-empty" role="status">Cargando reseñas...</div>}>
+                    <ReviewsPage />
                   </Suspense>
                 )}
               />
