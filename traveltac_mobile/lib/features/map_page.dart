@@ -17,7 +17,14 @@ class MapPage extends StatefulWidget {
 }
 
 class _MapPageState extends State<MapPage> {
+  static const _simulateLocation = bool.fromEnvironment('SIMULATE_LOCATION');
+  static const _simulatedLatitude = -17.8753113;
+  static const _simulatedLongitude = -70.1041246;
+  static const _simulatedZoom = 17.5;
+
   final _mapController = MapController();
+  final _geofenceTracker = PoiGeofenceTracker();
+  final _notifications = FlutterLocalNotificationsPlugin();
   List<Poi> _pois = const [];
   Position? _currentPosition;
   StreamSubscription<Position>? _positionSubscription;
@@ -27,11 +34,19 @@ class _MapPageState extends State<MapPage> {
   bool _isLoadingLocation = false;
   bool _mapReady = false;
   bool _followLocation = true;
+  bool _notificationsInitialized = false;
+  Future<void>? _notificationsInitialization;
+  bool _notificationsAllowed = true;
+  String? _notificationError;
+  String? _pendingNotificationPoiId;
 
   @override
   void initState() {
     super.initState();
     _loadPois();
+    if (Platform.isAndroid || Platform.isIOS) {
+      unawaited(_initializeNotifications());
+    }
   }
 
   @override
@@ -60,6 +75,8 @@ class _MapPageState extends State<MapPage> {
         _pois = _samplePois;
         _isLoadingCatalog = false;
       });
+      _openPendingNotificationPoi();
+      _checkPoiGeofences(_currentPosition);
       return;
     }
 
@@ -70,6 +87,8 @@ class _MapPageState extends State<MapPage> {
         _pois = catalog.pois;
         _catalogError = null;
       });
+      _openPendingNotificationPoi();
+      _checkPoiGeofences(_currentPosition);
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -88,6 +107,32 @@ class _MapPageState extends State<MapPage> {
     });
 
     try {
+      if (_simulateLocation) {
+        final position = Position(
+          latitude: _simulatedLatitude,
+          longitude: _simulatedLongitude,
+          timestamp: DateTime.now(),
+          accuracy: 0,
+          altitude: 0,
+          altitudeAccuracy: 0,
+          heading: 0,
+          headingAccuracy: 0,
+          speed: 0,
+          speedAccuracy: 0,
+          isMocked: true,
+        );
+        if (!mounted) return;
+        setState(() {
+          _currentPosition = position;
+          _isLoadingLocation = false;
+        });
+        _moveToPosition(position, zoom: _simulatedZoom);
+        await _initializeNotifications();
+        await _requestNotificationPermission();
+        _checkPoiGeofences(position);
+        return;
+      }
+
       if (!await Geolocator.isLocationServiceEnabled()) {
         throw const _LocationUnavailable(
           'Activa los servicios de ubicación para mostrar tu posición.',
@@ -129,6 +174,9 @@ class _MapPageState extends State<MapPage> {
         _isLoadingLocation = false;
       });
       _moveToPosition(position);
+      await _initializeNotifications();
+      await _requestNotificationPermission();
+      _checkPoiGeofences(position);
       _positionSubscription =
           Geolocator.getPositionStream(
             locationSettings: const LocationSettings(
@@ -143,6 +191,7 @@ class _MapPageState extends State<MapPage> {
                 _locationError = null;
               });
               _moveToPosition(position);
+              _checkPoiGeofences(position);
             },
             onError: (Object error) {
               if (!mounted) return;
@@ -178,11 +227,200 @@ class _MapPageState extends State<MapPage> {
     }
   }
 
-  void _moveToPosition(Position position) {
+  Future<void> _initializeNotifications() async {
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+    if (_notificationsInitialized) return;
+    _notificationsInitialization ??= _initializeNotificationPlugin();
+    await _notificationsInitialization;
+  }
+
+  Future<void> _initializeNotificationPlugin() async {
+    try {
+      await _notifications.initialize(
+        const InitializationSettings(
+          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+          iOS: DarwinInitializationSettings(
+            requestAlertPermission: false,
+            requestBadgePermission: false,
+            requestSoundPermission: false,
+          ),
+        ),
+        onDidReceiveNotificationResponse: _handleNotificationResponse,
+      );
+      final androidNotifications = _notifications
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
+      await androidNotifications?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          'poi_geofence',
+          'Puntos de interés cercanos',
+          description: 'Avisos al llegar a un punto de interés.',
+          importance: Importance.high,
+        ),
+      );
+      _notificationsInitialized = true;
+      final launchDetails = await _notifications
+          .getNotificationAppLaunchDetails();
+      final launchPayload = launchDetails?.notificationResponse?.payload;
+      if (launchDetails?.didNotificationLaunchApp == true &&
+          launchPayload != null) {
+        _openPoiFromNotification(launchPayload);
+      }
+    } on PlatformException catch (error) {
+      _setNotificationError(
+        'No se pudo preparar la navegación desde notificaciones: '
+        '${error.message ?? error.code}',
+      );
+    } on MissingPluginException {
+      _setNotificationError(
+        'Las notificaciones no están disponibles en esta plataforma.',
+      );
+    }
+  }
+
+  Future<void> _requestNotificationPermission() async {
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+
+    try {
+      final androidPermission = await _notifications
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >()
+          ?.requestNotificationsPermission();
+      final iosPermission = await _notifications
+          .resolvePlatformSpecificImplementation<
+            IOSFlutterLocalNotificationsPlugin
+          >()
+          ?.requestPermissions(alert: true, badge: true, sound: true);
+      _notificationsAllowed = androidPermission ?? iosPermission ?? true;
+      if (!_notificationsAllowed && mounted) {
+        setState(() {
+          _notificationError =
+              'Activa los permisos de notificaciones para recibir avisos '
+              'cuando estés cerca de un punto de interés.';
+        });
+      } else if (mounted) {
+        setState(() => _notificationError = null);
+      }
+    } on PlatformException catch (error) {
+      _notificationsAllowed = false;
+      _setNotificationError(
+        'No se pudieron habilitar las notificaciones: '
+        '${error.message ?? error.code}',
+      );
+    } on MissingPluginException {
+      _notificationsAllowed = false;
+      _setNotificationError(
+        'Las notificaciones no están disponibles en esta plataforma.',
+      );
+    }
+  }
+
+  void _handleNotificationResponse(NotificationResponse response) {
+    final poiId = response.payload;
+    if (poiId != null) _openPoiFromNotification(poiId);
+  }
+
+  void _openPoiFromNotification(String poiId) {
+    Poi? poi;
+    for (final item in _pois) {
+      if (item.id == poiId) {
+        poi = item;
+        break;
+      }
+    }
+    if (poi == null) {
+      _pendingNotificationPoiId = poiId;
+      return;
+    }
+    _pendingNotificationPoiId = null;
+    widget.onPoiTap(poi);
+  }
+
+  void _openPendingNotificationPoi() {
+    final poiId = _pendingNotificationPoiId;
+    if (poiId != null) _openPoiFromNotification(poiId);
+  }
+
+  void _checkPoiGeofences(Position? position) {
+    if (position == null) return;
+
+    final enteredPois = _geofenceTracker.update(
+      pois: _pois,
+      latitude: position.latitude,
+      longitude: position.longitude,
+    );
+    for (final poi in enteredPois) {
+      unawaited(_showPoiNotification(poi));
+    }
+  }
+
+  Future<void> _showPoiNotification(Poi poi) async {
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+    if (!_notificationsAllowed) return;
+
+    try {
+      await _notifications.show(
+        _notificationIdForPoi(poi.id),
+        'Estás cerca de ${poi.name}',
+        'Has llegado a su zona de interés. Toca para descubrir su historia.',
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'poi_geofence',
+            'Puntos de interés cercanos',
+            channelDescription: 'Avisos al llegar a un punto de interés.',
+            importance: Importance.high,
+            priority: Priority.high,
+          ),
+          iOS: DarwinNotificationDetails(
+            presentAlert: true,
+            presentBadge: true,
+            presentSound: true,
+          ),
+        ),
+        payload: poi.id,
+      );
+    } on PlatformException catch (error) {
+      _setNotificationError(
+        'No se pudo mostrar el aviso de ${poi.name}: '
+        '${error.message ?? error.code}',
+      );
+    } on MissingPluginException {
+      _setNotificationError(
+        'Las notificaciones no están disponibles en esta plataforma.',
+      );
+    }
+  }
+
+  void _setNotificationError(String message) {
+    if (!mounted) return;
+    setState(() => _notificationError = message);
+  }
+
+  int _notificationIdForPoi(String poiId) {
+    return poiId.codeUnits.fold<int>(
+      0,
+      (hash, character) => (hash * 31 + character) & 0x7fffffff,
+    );
+  }
+
+  void _moveToPosition(Position position, {double? zoom}) {
     if (_mapReady && _followLocation) {
       _mapController.move(
         LatLng(position.latitude, position.longitude),
-        _mapController.camera.zoom,
+        zoom ?? _mapController.camera.zoom,
+      );
+    }
+  }
+
+  void _onMapReady() {
+    _mapReady = true;
+    final position = _currentPosition;
+    if (position != null) {
+      _moveToPosition(
+        position,
+        zoom: _simulateLocation ? _simulatedZoom : null,
       );
     }
   }
@@ -226,7 +464,7 @@ class _MapPageState extends State<MapPage> {
                 pois: visiblePois,
                 position: position,
                 enabled: widget.isActive,
-                onMapReady: () => _mapReady = true,
+                onMapReady: _onMapReady,
                 onPositionChanged: (hasGesture) {
                   if (hasGesture) _followLocation = false;
                 },
@@ -248,6 +486,10 @@ class _MapPageState extends State<MapPage> {
                   message: position == null
                       ? 'Activa tu ubicación para ver tu posición en tiempo real '
                             'y descubrir puntos en un radio de 25 km.'
+                      : _simulateLocation
+                      ? 'Ubicación simulada · ${position.latitude.toStringAsFixed(7)}, '
+                            '${position.longitude.toStringAsFixed(7)} · ${visiblePois.length} '
+                            'puntos en un radio de 25 km.'
                       : 'Ubicación en tiempo real · ${visiblePois.length} '
                             'puntos en un radio de 25 km.',
                   actionLabel: _isLoadingLocation
@@ -264,6 +506,15 @@ class _MapPageState extends State<MapPage> {
                           _moveToPosition(position);
                         },
                 ),
+              if (_notificationError != null) ...[
+                const SizedBox(height: 8),
+                _MapMessage(
+                  icon: Icons.notifications_off_outlined,
+                  message: _notificationError!,
+                  actionLabel: '',
+                  onAction: null,
+                ),
+              ],
               if (_isLoadingCatalog) ...[
                 const SizedBox(height: 12),
                 const LinearProgressIndicator(),

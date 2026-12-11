@@ -1,9 +1,11 @@
+import 'dart:io';
 import 'dart:async';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -11,6 +13,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'data/public_catalog_repository.dart';
 import 'models/poi.dart';
+import 'utils/audio_guide_cache.dart';
+import 'utils/poi_geofence_tracker.dart';
 
 export 'models/poi.dart';
 

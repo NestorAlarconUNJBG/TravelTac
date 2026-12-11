@@ -1,5 +1,7 @@
 part of '../main.dart';
 
+enum _AudioGuideStatus { notDownloaded, downloading, loading, ready, error }
+
 class PoiDetailPage extends StatefulWidget {
   const PoiDetailPage({
     required this.poi,
@@ -21,20 +23,37 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
   final _reviewController = TextEditingController();
   final List<String> _demoReviews = [];
   final _audioPlayer = AudioPlayer();
+  final _audioGuideCache = AudioGuideCache();
+  final _audioHttpClient = HttpClient();
   StreamSubscription<PlayerState>? _audioStateSubscription;
   StreamSubscription<Duration>? _audioPositionSubscription;
   StreamSubscription<Duration>? _audioDurationSubscription;
   PlayerState _audioState = PlayerState.stopped;
   Duration _audioPosition = Duration.zero;
   Duration _audioDuration = Duration.zero;
+  File? _cachedAudioFile;
+  _AudioGuideStatus _audioGuideStatus = _AudioGuideStatus.notDownloaded;
+  String? _audioError;
+  int _audioBytesDownloaded = 0;
+  int? _audioTotalBytes;
+  bool _isPreparingAudio = false;
   int _rating = 5;
 
   @override
   void initState() {
     super.initState();
     _isDownloaded = widget.isDownloaded;
+    unawaited(_loadCachedAudio());
     _audioStateSubscription = _audioPlayer.onPlayerStateChanged.listen((state) {
-      if (mounted) setState(() => _audioState = state);
+      if (!mounted) return;
+      setState(() {
+        _audioState = state;
+        if (state == PlayerState.playing ||
+            state == PlayerState.paused ||
+            state == PlayerState.completed) {
+          _audioGuideStatus = _AudioGuideStatus.ready;
+        }
+      });
     });
     _audioPositionSubscription = _audioPlayer.onPositionChanged.listen((
       position,
@@ -55,12 +74,36 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
     unawaited(_audioPositionSubscription?.cancel());
     unawaited(_audioDurationSubscription?.cancel());
     unawaited(_audioPlayer.dispose());
+    _audioHttpClient.close(force: true);
     super.dispose();
+  }
+
+  Future<void> _loadCachedAudio() async {
+    final audioUrl = widget.poi.audioUrl;
+    if (audioUrl == null) return;
+
+    try {
+      final cachedFile = await _audioGuideCache.findCachedFile(
+        widget.poi.id,
+        audioUrl,
+      );
+      if (!mounted || cachedFile == null) return;
+      setState(() {
+        _cachedAudioFile = cachedFile;
+        _audioGuideStatus = _AudioGuideStatus.ready;
+      });
+    } on Exception catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _audioGuideStatus = _AudioGuideStatus.error;
+        _audioError = 'No se pudo comprobar el audio guardado: $error';
+      });
+    }
   }
 
   Future<void> _toggleAudio() async {
     final audioUrl = widget.poi.audioUrl;
-    if (audioUrl == null) return;
+    if (audioUrl == null || _isPreparingAudio) return;
 
     try {
       if (_audioState == PlayerState.playing) {
@@ -68,14 +111,73 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
       } else if (_audioState == PlayerState.paused) {
         await _audioPlayer.resume();
       } else {
-        await _audioPlayer.play(UrlSource(audioUrl));
+        setState(() {
+          _isPreparingAudio = true;
+          _audioError = null;
+        });
+        var audioFile = _cachedAudioFile;
+        if (audioFile == null || !await audioFile.exists()) {
+          setState(() {
+            _audioGuideStatus = _AudioGuideStatus.downloading;
+            _audioBytesDownloaded = 0;
+            _audioTotalBytes = null;
+          });
+          audioFile = await _audioGuideCache.download(
+            widget.poi.id,
+            audioUrl,
+            client: _audioHttpClient,
+            onProgress: (downloaded, total) {
+              if (!mounted) return;
+              setState(() {
+                _audioBytesDownloaded = downloaded;
+                _audioTotalBytes = total;
+              });
+            },
+          );
+          _cachedAudioFile = audioFile;
+        }
+        if (!mounted) return;
+        setState(() => _audioGuideStatus = _AudioGuideStatus.loading);
+        await _audioPlayer.play(DeviceFileSource(audioFile.path));
       }
     } on Exception catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No se pudo reproducir la audioguía: $error')),
-      );
+      setState(() {
+        _audioGuideStatus = _AudioGuideStatus.error;
+        _audioError = 'No se pudo preparar la audioguía: $error';
+      });
+    } finally {
+      _isPreparingAudio = false;
+      if (mounted) setState(() {});
     }
+  }
+
+  String get _audioStatusMessage {
+    switch (_audioGuideStatus) {
+      case _AudioGuideStatus.notDownloaded:
+        return 'Se descargará de internet al reproducirla.';
+      case _AudioGuideStatus.downloading:
+        final totalBytes = _audioTotalBytes;
+        if (totalBytes == null || totalBytes <= 0) {
+          return 'Descargando de internet… '
+              '${_formatAudioBytes(_audioBytesDownloaded)}';
+        }
+        final percent = (_audioBytesDownloaded * 100 / totalBytes)
+            .clamp(0, 100)
+            .round();
+        return 'Descargando de internet… $percent%';
+      case _AudioGuideStatus.loading:
+        return 'Descarga completa · cargando audio…';
+      case _AudioGuideStatus.ready:
+        return 'Audio descargado y guardado en este dispositivo.';
+      case _AudioGuideStatus.error:
+        return _audioError ?? 'No se pudo preparar el audio.';
+    }
+  }
+
+  String _formatAudioBytes(int bytes) {
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
   String _formatAudioTime(Duration duration) {
@@ -168,7 +270,9 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
               Row(
                 children: [
                   IconButton.filledTonal(
-                    onPressed: poi.audioUrl == null ? null : _toggleAudio,
+                    onPressed: poi.audioUrl == null || _isPreparingAudio
+                        ? null
+                        : _toggleAudio,
                     tooltip: _audioState == PlayerState.playing
                         ? 'Pausar audioguía'
                         : 'Reproducir audioguía',
@@ -180,11 +284,63 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: Text(
-                      poi.audioUrl == null
-                          ? 'No hay audioguía publicada para este punto de interés.'
-                          : 'Audioguía principal',
-                      style: const TextStyle(color: _muted, fontSize: 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          poi.audioUrl == null
+                              ? 'No hay audioguía publicada para este punto de interés.'
+                              : 'Audioguía principal',
+                          style: const TextStyle(color: _muted, fontSize: 12),
+                        ),
+                        if (poi.audioUrl != null) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              if (_audioGuideStatus ==
+                                      _AudioGuideStatus.downloading ||
+                                  _audioGuideStatus ==
+                                      _AudioGuideStatus.loading)
+                                const SizedBox(
+                                  width: 13,
+                                  height: 13,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              else
+                                Icon(
+                                  _audioGuideStatus == _AudioGuideStatus.ready
+                                      ? Icons.offline_pin_outlined
+                                      : _audioGuideStatus ==
+                                            _AudioGuideStatus.error
+                                      ? Icons.error_outline
+                                      : Icons.cloud_download_outlined,
+                                  size: 15,
+                                  color:
+                                      _audioGuideStatus ==
+                                          _AudioGuideStatus.error
+                                      ? _clay
+                                      : _muted,
+                                ),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: Text(
+                                  _audioStatusMessage,
+                                  style: TextStyle(
+                                    color:
+                                        _audioGuideStatus ==
+                                            _AudioGuideStatus.error
+                                        ? _clayDark
+                                        : _muted,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 ],
@@ -207,6 +363,7 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
                           : _audioDuration.inMilliseconds.toDouble(),
                       onChanged:
                           poi.audioUrl == null ||
+                              _isPreparingAudio ||
                               _audioDuration == Duration.zero
                           ? null
                           : (value) => _audioPlayer.seek(
@@ -241,7 +398,7 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
             icon: Icons.download_rounded,
             children: [
               const Text(
-                'Paquete del punto de interés: texto, imágenes y audioguía.',
+                'El audio se guarda automáticamente al reproducirlo. El texto y las imágenes aún no se descargan.',
                 style: TextStyle(color: _muted),
               ),
               const SizedBox(height: 10),
@@ -268,8 +425,8 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
               ),
               const _DemoDataNotice(
                 message:
-                    'No se descargan archivos todavía; esta selección solo '
-                    'se conserva mientras la app está abierta.',
+                    'El archivo de audio se conserva en el dispositivo hasta '
+                    'que se desinstale la app o se borren sus datos.',
               ),
             ],
           ),

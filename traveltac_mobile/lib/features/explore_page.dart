@@ -365,8 +365,7 @@ class _ExplorePageState extends State<ExplorePage> {
                     icon: Icons.travel_explore_rounded,
                     title: 'No hay puntos de interés para mostrar',
                     message:
-                        'Prueba otra búsqueda o categoría. El catálogo se '
-                        'actualiza desde Supabase.',
+                        'Prueba otra búsqueda o categoría.',
                   )
                 else
                   ...results.map(
@@ -383,7 +382,7 @@ class _ExplorePageState extends State<ExplorePage> {
                   ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Catálogo público de TravelTac · datos cargados desde Supabase.',
+                  'Catálogo público de TravelTac.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: _muted, fontSize: 11),
                 ),

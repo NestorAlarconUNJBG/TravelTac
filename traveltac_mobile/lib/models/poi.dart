@@ -11,6 +11,7 @@ class Poi {
     required this.color,
     required this.latitude,
     required this.longitude,
+    this.geofenceRadiusMeters = 50,
     this.featured = false,
     this.story,
     this.coverImageUrl,
@@ -25,6 +26,7 @@ class Poi {
   }) {
     final latitude = _coordinate(row['latitud'], 'latitud', -90, 90);
     final longitude = _coordinate(row['longitud'], 'longitud', -180, 180);
+    final geofenceRadiusMeters = _geofenceRadius(row['radio_geocerca_m']);
     final category = categoryName.isEmpty ? 'Sin categoría' : categoryName;
     String? coverImageUrl;
     String? audioUrl;
@@ -37,8 +39,8 @@ class Poi {
       final type = _normalizedMediaValue(media['tipo']);
       final title = _normalizedMediaValue(media['titulo']);
       final isAudio = type.contains('audio');
-      final isCover = !isAudio &&
-          (type.contains('portada') || title == 'portada');
+      final isCover =
+          !isAudio && (type.contains('portada') || title == 'portada');
       final isImage =
           type.contains('imagen') ||
           type.contains('image') ||
@@ -72,6 +74,7 @@ class Poi {
       color: _categoryColor(category),
       latitude: latitude,
       longitude: longitude,
+      geofenceRadiusMeters: geofenceRadiusMeters,
     );
   }
 
@@ -84,11 +87,22 @@ class Poi {
   final Color color;
   final double latitude;
   final double longitude;
+  final double geofenceRadiusMeters;
   final bool featured;
   final String? story;
   final String? coverImageUrl;
   final String? audioUrl;
   final List<String> supplementaryImageUrls;
+}
+
+double _geofenceRadius(dynamic value) {
+  if (value == null) return 50;
+
+  final radius = double.tryParse(value.toString());
+  if (radius == null || !radius.isFinite || radius <= 0) {
+    throw const FormatException('El radio de geocerca no es válido.');
+  }
+  return radius;
 }
 
 String _requiredText(dynamic value, String fieldName) {

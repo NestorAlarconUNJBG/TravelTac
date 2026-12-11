@@ -22,4 +22,6 @@ La pantalla **Inicio** obtiene sus categorías, recomendación y otros puntos de
 
 La sección **Mapa** muestra los puntos publicados de Supabase sobre un mapa interactivo de OpenStreetMap. Al abrirla, solicita permiso para seguir la ubicación del turista en tiempo real y muestra los atractivos dentro de 25 km; el botón de ubicación permite volver a centrar el mapa. Los mosaicos del mapa requieren conexión a internet.
 
+Para probar el mapa sin GPS, ejecútalo con `--dart-define=SIMULATE_LOCATION=true`. El mapa usará la posición `-17.8753113, -70.1041246` y un zoom de 17.5 (casi el máximo de 18). Combina esta opción con los `--dart-define` de Supabase si vas a usar el catálogo remoto.
+
 Si faltan las variables de configuración, reinicia la app con los `--dart-define` indicados. Si Supabase no responde o las políticas RLS bloquean la lectura, Explorar muestra el error y permite reintentar; no sustituye el catálogo con datos de ejemplo.

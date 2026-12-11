@@ -28,7 +28,7 @@ class SupabaseCatalogRepository implements CatalogRepository {
           .from('puntos_interes')
           .select(
             'id, categoria_id, nombre, descripcion_corta, historia_completa, '
-            'latitud, longitud, estado_publicacion',
+            'latitud, longitud, radio_geocerca_m, estado_publicacion',
           )
           .eq('estado_publicacion', 'publicado')
           .order('nombre'),
@@ -41,10 +41,7 @@ class SupabaseCatalogRepository implements CatalogRepository {
                 .select(
                   'id, poi_id, tipo, titulo, url_storage, duracion_segundos',
                 )
-                .inFilter(
-                  'poi_id',
-                  poiRows.map((row) => row['id']).toList(),
-                )
+                .inFilter('poi_id', poiRows.map((row) => row['id']).toList())
                 .order('id'),
           );
     final mediaByPoiId = <String, List<Map<String, dynamic>>>{};
