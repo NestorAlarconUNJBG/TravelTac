@@ -1,5 +1,7 @@
 part of '../main.dart';
 
+const _splashDuration = Duration(milliseconds: 1500);
+
 class TravelTacHome extends StatefulWidget {
   const TravelTacHome({
     this.catalogRepository,
@@ -18,47 +20,72 @@ class _TravelTacHomeState extends State<TravelTacHome> {
   int _tabIndex = 0;
   String _query = '';
   String _category = 'Todos';
-  final Set<String> _downloadedPois = {};
   final _exploreController = TextEditingController();
+  late final OfflinePackageManager _offlinePackageManager;
+  Timer? _splashTimer;
+  bool _showSplash = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _offlinePackageManager = OfflinePackageManager(
+      catalogRepository: widget.catalogRepository,
+    );
+    unawaited(_offlinePackageManager.load());
+    _splashTimer = Timer(_splashDuration, () {
+      if (mounted) setState(() => _showSplash = false);
+    });
+  }
 
   @override
   void dispose() {
+    _splashTimer?.cancel();
     _exploreController.dispose();
+    _offlinePackageManager.dispose();
     super.dispose();
   }
 
-  void _openExplore({String? query, String? category}) {
+  void _openExplore({String? category}) {
     setState(() {
       _tabIndex = 1;
-      if (query != null) {
-        _query = query;
-        _exploreController.text = query;
-      }
       if (category != null) _category = category;
     });
   }
 
   void _openPoi(Poi poi) {
+    Poi? offlinePoi;
+    for (final item in _offlinePackageManager.offlinePois) {
+      if (item.id == poi.id) {
+        offlinePoi = item;
+        break;
+      }
+    }
+    final poiToOpen = offlinePoi ?? poi;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (context) => PoiDetailPage(
-          poi: poi,
-          isDownloaded: _downloadedPois.contains(poi.name),
-          onDownload: () {
-            setState(() => _downloadedPois.add(poi.name));
-          },
+          poi: poiToOpen,
+          isDownloaded: offlinePoi != null,
+          onDownload: _startOfflinePackageDownload,
         ),
       ),
     );
   }
 
+  void _startOfflinePackageDownload() {
+    Navigator.of(context).pop();
+    setState(() => _tabIndex = 3);
+    unawaited(_offlinePackageManager.downloadPackage());
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_showSplash) return const _TravelTacSplashScreen();
+
     final pages = [
       HomePage(
         catalogRepository: widget.catalogRepository,
         configurationError: widget.catalogConfigurationError,
-        onSearch: (query) => _openExplore(query: query),
         onExplore: () => _openExplore(),
         onMap: () => setState(() => _tabIndex = 2),
         onCategory: (category) => _openExplore(category: category),
@@ -76,14 +103,13 @@ class _TravelTacHomeState extends State<TravelTacHome> {
       ),
       MapPage(
         catalogRepository: widget.catalogRepository,
+        offlinePackageManager: _offlinePackageManager,
         isActive: _tabIndex == 2,
         onPoiTap: _openPoi,
       ),
       DownloadsPage(
-        downloadedPois: _samplePois
-            .where((poi) => _downloadedPois.contains(poi.name))
-            .toList(),
-        onDownload: (poi) => setState(() => _downloadedPois.add(poi.name)),
+        offlinePackageManager: _offlinePackageManager,
+        configurationError: widget.catalogConfigurationError,
         onPoiTap: _openPoi,
       ),
       const PreferencesPage(),
@@ -130,11 +156,81 @@ class _TravelTacHomeState extends State<TravelTacHome> {
   }
 }
 
+class _TravelTacSplashScreen extends StatelessWidget {
+  const _TravelTacSplashScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.96, end: 1),
+      duration: _splashDuration,
+      builder: (context, scale, child) =>
+          Transform.scale(scale: scale, child: child),
+      child: Scaffold(
+        key: const Key('travel-tac-splash'),
+        backgroundColor: _sandLight,
+        body: SafeArea(
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 112,
+                  height: 112,
+                  decoration: BoxDecoration(
+                    color: _clay,
+                    borderRadius: BorderRadius.circular(34),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x33A94F32),
+                        blurRadius: 24,
+                        offset: Offset(0, 10),
+                      ),
+                    ],
+                  ),
+                  child: const Icon(
+                    Icons.travel_explore_rounded,
+                    color: Colors.white,
+                    size: 62,
+                  ),
+                ),
+                const SizedBox(height: 22),
+                const Text(
+                  'TravelTac',
+                  style: TextStyle(
+                    color: _charcoal,
+                    fontSize: 38,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -1,
+                  ),
+                ),
+                const SizedBox(height: 7),
+                const Text(
+                  'Tu guía para descubrir Tacna',
+                  style: TextStyle(color: _muted, fontSize: 15),
+                ),
+                const SizedBox(height: 28),
+                Container(
+                  width: 42,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: _ochre,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class HomePage extends StatefulWidget {
   const HomePage({
     required this.catalogRepository,
     required this.configurationError,
-    required this.onSearch,
     required this.onExplore,
     required this.onMap,
     required this.onCategory,
@@ -144,7 +240,6 @@ class HomePage extends StatefulWidget {
 
   final CatalogRepository? catalogRepository;
   final String? configurationError;
-  final ValueChanged<String> onSearch;
   final VoidCallback onExplore;
   final VoidCallback onMap;
   final ValueChanged<String> onCategory;
@@ -246,29 +341,6 @@ class _HomePageState extends State<HomePage> {
                 'Historias, paisajes y cultura te esperan.',
                 style: TextStyle(color: _muted, fontSize: 15),
               ),
-              const SizedBox(height: 20),
-              Container(
-                padding: const EdgeInsets.fromLTRB(15, 14, 15, 10),
-                decoration: BoxDecoration(
-                  color: _sand,
-                  borderRadius: BorderRadius.circular(22),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      '¿Qué te gustaría conocer?',
-                      style: TextStyle(
-                        color: _charcoal,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    _HomeSearchField(onSubmit: widget.onSearch),
-                  ],
-                ),
-              ),
               const SizedBox(height: 23),
               _SectionHeading(
                 title: 'Explora por interés',
@@ -354,7 +426,7 @@ class _HomePageState extends State<HomePage> {
                 ],
                 const SizedBox(height: 6),
                 const Text(
-                  'Catálogo público de TravelTac · datos cargados desde Supabase.',
+                  'Catálogo público de TravelTac.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: _muted, fontSize: 11),
                 ),
@@ -363,60 +435,6 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _HomeSearchField extends StatefulWidget {
-  const _HomeSearchField({required this.onSubmit});
-
-  final ValueChanged<String> onSubmit;
-
-  @override
-  State<_HomeSearchField> createState() => _HomeSearchFieldState();
-}
-
-class _HomeSearchFieldState extends State<_HomeSearchField> {
-  final _controller = TextEditingController();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return TextField(
-      key: const Key('home-search'),
-      controller: _controller,
-      textInputAction: TextInputAction.search,
-      onSubmitted: (value) => widget.onSubmit(value.trim()),
-      decoration: InputDecoration(
-        hintText: '¿Qué quieres descubrir?',
-        hintStyle: const TextStyle(color: _muted),
-        prefixIcon: const Icon(Icons.search_rounded, color: _clay),
-        suffixIcon: IconButton(
-          tooltip: 'Buscar',
-          onPressed: () => widget.onSubmit(_controller.text.trim()),
-          icon: const Icon(Icons.arrow_forward_rounded, color: _clay),
-        ),
-        filled: true,
-        fillColor: Colors.white,
-        contentPadding: const EdgeInsets.symmetric(vertical: 15),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(15),
-          borderSide: BorderSide.none,
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(15),
-          borderSide: BorderSide.none,
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(15),
-          borderSide: const BorderSide(color: _clay, width: 1.5),
-        ),
-      ),
     );
   }
 }

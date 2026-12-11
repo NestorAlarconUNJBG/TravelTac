@@ -1,15 +1,24 @@
+import 'dart:convert';
+import 'dart:io';
 import 'dart:async';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:vector_map_tiles/vector_map_tiles.dart';
+import 'package:vector_tile_renderer/vector_tile_renderer.dart' as vector_renderer;
 
 import 'data/public_catalog_repository.dart';
+import 'data/offline_package_manager.dart';
 import 'models/poi.dart';
+import 'utils/offline_asset_store.dart';
+import 'utils/poi_geofence_tracker.dart';
 
 export 'models/poi.dart';
 

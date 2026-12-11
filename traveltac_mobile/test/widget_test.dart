@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:traveltac_mobile/data/public_catalog_repository.dart';
 import 'package:traveltac_mobile/main.dart';
+import 'package:traveltac_mobile/utils/poi_geofence_tracker.dart';
 
 const _testPois = [
   Poi(
@@ -141,6 +142,7 @@ void main() {
       'historia_completa': 'Historia completa.',
       'latitud': '-18.01',
       'longitud': '-70.25',
+      'radio_geocerca_m': 125,
     }, categoryName: 'Historia');
 
     expect(poi.id, '42');
@@ -149,6 +151,40 @@ void main() {
     expect(poi.description, 'Descripción publicada.');
     expect(poi.latitude, -18.01);
     expect(poi.longitude, -70.25);
+    expect(poi.geofenceRadiusMeters, 125);
+  });
+
+  test('geofence tracker notifies once per entry and allows re-entry', () {
+    const poi = Poi(
+      id: 'geofence-test',
+      name: 'Punto de prueba',
+      category: 'Historia',
+      location: 'Tacna',
+      description: '',
+      icon: Icons.place,
+      color: Colors.brown,
+      latitude: -18.014,
+      longitude: -70.253,
+      geofenceRadiusMeters: 100,
+    );
+    final tracker = PoiGeofenceTracker();
+
+    expect(
+      tracker.update(pois: const [poi], latitude: -18.014, longitude: -70.2525),
+      [poi],
+    );
+    expect(
+      tracker.update(pois: const [poi], latitude: -18.014, longitude: -70.2525),
+      isEmpty,
+    );
+    expect(
+      tracker.update(pois: const [poi], latitude: -18.014, longitude: -70.251),
+      isEmpty,
+    );
+    expect(
+      tracker.update(pois: const [poi], latitude: -18.014, longitude: -70.2525),
+      [poi],
+    );
   });
 
   testWidgets('Explore uses the catalog supplied by its repository', (
@@ -161,10 +197,38 @@ void main() {
     await tester.tap(find.text('Explorar').last);
     await tester.pumpAndSettle();
 
-    expect(find.text('1 atractivo'), findsOneWidget);
+    expect(find.text('1 punto de interés'), findsOneWidget);
     expect(find.text('Museo desde Supabase'), findsOneWidget);
     expect(find.text('Cultura local'), findsOneWidget);
     expect(find.text('Complejo Arqueológico de Miculla'), findsNothing);
+  });
+
+  testWidgets('the splash screen appears before the home screen', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(_testApp());
+
+    expect(find.byKey(const Key('travel-tac-splash')), findsOneWidget);
+    expect(find.text('Descubre Tacna'), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 1000));
+    expect(find.byKey(const Key('travel-tac-splash')), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('travel-tac-splash')), findsNothing);
+    expect(find.text('Descubre Tacna'), findsOneWidget);
+  });
+
+  testWidgets('home no longer shows a search box or its prompt', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(_testApp());
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('home-search')), findsNothing);
+    expect(find.text('¿Qué te gustaría conocer?'), findsNothing);
   });
 
   testWidgets('home opens the explore tab and filters catalog POIs', (
@@ -174,9 +238,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Descubre Tacna'), findsOneWidget);
+    expect(find.text('¿Qué te gustaría conocer?'), findsNothing);
     expect(find.text('Un lugar para empezar'), findsOneWidget);
     expect(find.byKey(const Key('home-map-button')), findsOneWidget);
-    expect(find.byKey(const Key('home-search')), findsOneWidget);
     expect(find.text('Historia'), findsOneWidget);
     expect(find.text('Arqueología'), findsOneWidget);
     expect(find.text('Arquitectura'), findsOneWidget);
@@ -186,12 +250,12 @@ void main() {
 
     expect(find.text('Explorar Tacna'), findsOneWidget);
     expect(find.byKey(const Key('explore-search')), findsOneWidget);
-    expect(find.text('3 atractivos'), findsOneWidget);
+    expect(find.text('3 puntos de interés'), findsOneWidget);
 
     await tester.enterText(find.byKey(const Key('explore-search')), 'Miculla');
     await tester.pumpAndSettle();
 
-    expect(find.text('1 atractivo'), findsOneWidget);
+    expect(find.text('1 punto de interés'), findsOneWidget);
     expect(find.text('Complejo Arqueológico de Miculla'), findsOneWidget);
     expect(find.text('Monumento al Alto de la Alianza'), findsNothing);
 
@@ -200,7 +264,7 @@ void main() {
     await tester.tap(find.text('Historia').first);
     await tester.pumpAndSettle();
 
-    expect(find.text('1 atractivo'), findsOneWidget);
+    expect(find.text('1 punto de interés'), findsOneWidget);
     expect(find.text('Monumento al Alto de la Alianza'), findsOneWidget);
     expect(find.text('Complejo Arqueológico de Miculla'), findsNothing);
   });
@@ -223,7 +287,7 @@ void main() {
     expect(find.text('Museo desde Supabase'), findsOneWidget);
   });
 
-  testWidgets('home presents its map, search, and quick category actions', (
+  testWidgets('home presents its map and quick category actions', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(_testApp());
@@ -231,9 +295,8 @@ void main() {
 
     expect(find.text('Descubre Tacna'), findsOneWidget);
     expect(find.byKey(const Key('home-map-button')), findsOneWidget);
-    expect(find.byKey(const Key('home-search')), findsOneWidget);
     expect(find.text('Historia'), findsOneWidget);
-    expect(find.text('Naturaleza'), findsOneWidget);
+    expect(find.text('Arqueología'), findsOneWidget);
     expect(find.text('Arquitectura'), findsOneWidget);
   });
 
@@ -258,7 +321,7 @@ void main() {
     );
   });
 
-  testWidgets('map markers and offline downloads open the expected sections', (
+  testWidgets('map markers and offline page show the expected sections', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(_testApp());
@@ -281,17 +344,9 @@ void main() {
 
     await tester.tap(find.text('Offline').last);
     await tester.pumpAndSettle();
-    final downloadButton = find.byKey(
-      const ValueKey('download-Complejo Arqueológico de Miculla'),
-    );
-    await tester.ensureVisible(downloadButton);
-    await tester.pumpAndSettle();
-    await tester.tap(downloadButton);
-    await tester.pumpAndSettle();
-
-    await tester.drag(find.byType(CustomScrollView).last, const Offset(0, 800));
-    await tester.pumpAndSettle();
-    expect(find.text('Paquetes en este dispositivo (1)'), findsOneWidget);
+    expect(find.text('Contenido offline'), findsOneWidget);
+    expect(find.text('Puntos disponibles sin conexión (0)'), findsOneWidget);
+    expect(find.text('Descargar para usar sin conexión'), findsOneWidget);
   });
 
   testWidgets('a POI review can be previewed locally', (

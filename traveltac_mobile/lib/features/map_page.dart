@@ -3,12 +3,14 @@ part of '../main.dart';
 class MapPage extends StatefulWidget {
   const MapPage({
     required this.catalogRepository,
+    required this.offlinePackageManager,
     required this.isActive,
     required this.onPoiTap,
     super.key,
   });
 
   final CatalogRepository? catalogRepository;
+  final OfflinePackageManager offlinePackageManager;
   final bool isActive;
   final ValueChanged<Poi> onPoiTap;
 
@@ -17,7 +19,14 @@ class MapPage extends StatefulWidget {
 }
 
 class _MapPageState extends State<MapPage> {
+  static const _simulateLocation = bool.fromEnvironment('SIMULATE_LOCATION');
+  static const _simulatedLatitude = -17.8753113;
+  static const _simulatedLongitude = -70.1041246;
+  static const _simulatedZoom = 17.5;
+
   final _mapController = MapController();
+  final _geofenceTracker = PoiGeofenceTracker();
+  final _notifications = FlutterLocalNotificationsPlugin();
   List<Poi> _pois = const [];
   Position? _currentPosition;
   StreamSubscription<Position>? _positionSubscription;
@@ -27,16 +36,34 @@ class _MapPageState extends State<MapPage> {
   bool _isLoadingLocation = false;
   bool _mapReady = false;
   bool _followLocation = true;
+  bool _notificationsInitialized = false;
+  Future<void>? _notificationsInitialization;
+  bool _notificationsAllowed = true;
+  String? _notificationError;
+  String? _pendingNotificationPoiId;
+  String? _offlineMapTileRoot;
+  vector_renderer.Theme? _offlineMapTheme;
+  String? _offlineMapStyleError;
 
   @override
   void initState() {
     super.initState();
+    widget.offlinePackageManager.addListener(_onOfflinePackageChanged);
+    unawaited(_loadOfflineMapAssets());
     _loadPois();
+    if (Platform.isAndroid || Platform.isIOS) {
+      unawaited(_initializeNotifications());
+    }
   }
 
   @override
   void didUpdateWidget(covariant MapPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.offlinePackageManager != widget.offlinePackageManager) {
+      oldWidget.offlinePackageManager.removeListener(_onOfflinePackageChanged);
+      widget.offlinePackageManager.addListener(_onOfflinePackageChanged);
+      unawaited(_loadOfflineMapAssets());
+    }
     if (widget.isActive && !oldWidget.isActive) {
       _startLocationTracking();
     } else if (!widget.isActive && oldWidget.isActive) {
@@ -48,18 +75,60 @@ class _MapPageState extends State<MapPage> {
 
   @override
   void dispose() {
+    widget.offlinePackageManager.removeListener(_onOfflinePackageChanged);
     _positionSubscription?.cancel();
     _mapController.dispose();
     super.dispose();
+  }
+
+  void _onOfflinePackageChanged() {
+    if (!mounted) return;
+    if (widget.catalogRepository == null &&
+        widget.offlinePackageManager.hasPackage) {
+      setState(() {
+        _pois = widget.offlinePackageManager.offlinePois;
+        _isLoadingCatalog = false;
+      });
+    } else {
+      setState(() {});
+    }
+  }
+
+  Future<void> _loadOfflineMapAssets() async {
+    try {
+      final tileRoot = await widget.offlinePackageManager.micullaTileRoot;
+      final styleJson = jsonDecode(
+        await rootBundle.loadString('assets/miculla_map_style.json'),
+      );
+      if (styleJson is! Map<String, dynamic>) {
+        throw const FormatException('El estilo offline del mapa no es válido.');
+      }
+      final theme = vector_renderer.ThemeReader().read(styleJson);
+      if (!mounted) return;
+      setState(() {
+        _offlineMapTileRoot = tileRoot;
+        _offlineMapTheme = theme;
+        _offlineMapStyleError = null;
+      });
+    } on Exception catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _offlineMapStyleError = 'No se pudo preparar el mapa offline: $error';
+      });
+    }
   }
 
   Future<void> _loadPois() async {
     final repository = widget.catalogRepository;
     if (repository == null) {
       setState(() {
-        _pois = _samplePois;
+        _pois = widget.offlinePackageManager.hasPackage
+            ? widget.offlinePackageManager.offlinePois
+            : _samplePois;
         _isLoadingCatalog = false;
       });
+      _openPendingNotificationPoi();
+      _checkPoiGeofences(_currentPosition);
       return;
     }
 
@@ -70,10 +139,15 @@ class _MapPageState extends State<MapPage> {
         _pois = catalog.pois;
         _catalogError = null;
       });
+      _openPendingNotificationPoi();
+      _checkPoiGeofences(_currentPosition);
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _catalogError = 'No se pudieron cargar los puntos: $error';
+        _pois = widget.offlinePackageManager.offlinePois;
+        _catalogError = _pois.isEmpty
+            ? 'No se pudieron cargar los puntos: $error'
+            : 'Sin conexión. Se muestran los puntos descargados.';
       });
     } finally {
       if (mounted) setState(() => _isLoadingCatalog = false);
@@ -88,6 +162,34 @@ class _MapPageState extends State<MapPage> {
     });
 
     try {
+      if (_simulateLocation) {
+        final position = Position(
+          latitude: _simulatedLatitude,
+          longitude: _simulatedLongitude,
+          timestamp: DateTime.now(),
+          accuracy: 0,
+          altitude: 0,
+          altitudeAccuracy: 0,
+          heading: 0,
+          headingAccuracy: 0,
+          speed: 0,
+          speedAccuracy: 0,
+          isMocked: true,
+        );
+        if (!mounted) return;
+        setState(() {
+          _currentPosition = position;
+          _isLoadingLocation = false;
+        });
+        if (!_shouldKeepMicullaMapCentered(position)) {
+          _moveToPosition(position, zoom: _simulatedZoom);
+        }
+        await _initializeNotifications();
+        await _requestNotificationPermission();
+        _checkPoiGeofences(position);
+        return;
+      }
+
       if (!await Geolocator.isLocationServiceEnabled()) {
         throw const _LocationUnavailable(
           'Activa los servicios de ubicación para mostrar tu posición.',
@@ -128,7 +230,10 @@ class _MapPageState extends State<MapPage> {
         _currentPosition = position;
         _isLoadingLocation = false;
       });
-      _moveToPosition(position);
+      if (!_shouldKeepMicullaMapCentered(position)) _moveToPosition(position);
+      await _initializeNotifications();
+      await _requestNotificationPermission();
+      _checkPoiGeofences(position);
       _positionSubscription =
           Geolocator.getPositionStream(
             locationSettings: const LocationSettings(
@@ -142,7 +247,10 @@ class _MapPageState extends State<MapPage> {
                 _currentPosition = position;
                 _locationError = null;
               });
-              _moveToPosition(position);
+              if (!_shouldKeepMicullaMapCentered(position)) {
+                _moveToPosition(position);
+              }
+              _checkPoiGeofences(position);
             },
             onError: (Object error) {
               if (!mounted) return;
@@ -178,11 +286,215 @@ class _MapPageState extends State<MapPage> {
     }
   }
 
-  void _moveToPosition(Position position) {
+  Future<void> _initializeNotifications() async {
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+    if (_notificationsInitialized) return;
+    _notificationsInitialization ??= _initializeNotificationPlugin();
+    await _notificationsInitialization;
+  }
+
+  Future<void> _initializeNotificationPlugin() async {
+    try {
+      await _notifications.initialize(
+        const InitializationSettings(
+          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+          iOS: DarwinInitializationSettings(
+            requestAlertPermission: false,
+            requestBadgePermission: false,
+            requestSoundPermission: false,
+          ),
+        ),
+        onDidReceiveNotificationResponse: _handleNotificationResponse,
+      );
+      final androidNotifications = _notifications
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
+      await androidNotifications?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          'poi_geofence',
+          'Puntos de interés cercanos',
+          description: 'Avisos al llegar a un punto de interés.',
+          importance: Importance.high,
+        ),
+      );
+      _notificationsInitialized = true;
+      final launchDetails = await _notifications
+          .getNotificationAppLaunchDetails();
+      final launchPayload = launchDetails?.notificationResponse?.payload;
+      if (launchDetails?.didNotificationLaunchApp == true &&
+          launchPayload != null) {
+        _openPoiFromNotification(launchPayload);
+      }
+    } on PlatformException catch (error) {
+      _setNotificationError(
+        'No se pudo preparar la navegación desde notificaciones: '
+        '${error.message ?? error.code}',
+      );
+    } on MissingPluginException {
+      _setNotificationError(
+        'Las notificaciones no están disponibles en esta plataforma.',
+      );
+    }
+  }
+
+  Future<void> _requestNotificationPermission() async {
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+
+    try {
+      final androidPermission = await _notifications
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >()
+          ?.requestNotificationsPermission();
+      final iosPermission = await _notifications
+          .resolvePlatformSpecificImplementation<
+            IOSFlutterLocalNotificationsPlugin
+          >()
+          ?.requestPermissions(alert: true, badge: true, sound: true);
+      _notificationsAllowed = androidPermission ?? iosPermission ?? true;
+      if (!_notificationsAllowed && mounted) {
+        setState(() {
+          _notificationError =
+              'Activa los permisos de notificaciones para recibir avisos '
+              'cuando estés cerca de un punto de interés.';
+        });
+      } else if (mounted) {
+        setState(() => _notificationError = null);
+      }
+    } on PlatformException catch (error) {
+      _notificationsAllowed = false;
+      _setNotificationError(
+        'No se pudieron habilitar las notificaciones: '
+        '${error.message ?? error.code}',
+      );
+    } on MissingPluginException {
+      _notificationsAllowed = false;
+      _setNotificationError(
+        'Las notificaciones no están disponibles en esta plataforma.',
+      );
+    }
+  }
+
+  void _handleNotificationResponse(NotificationResponse response) {
+    final poiId = response.payload;
+    if (poiId != null) _openPoiFromNotification(poiId);
+  }
+
+  void _openPoiFromNotification(String poiId) {
+    Poi? poi;
+    for (final item in _pois) {
+      if (item.id == poiId) {
+        poi = item;
+        break;
+      }
+    }
+    if (poi == null) {
+      _pendingNotificationPoiId = poiId;
+      return;
+    }
+    _pendingNotificationPoiId = null;
+    widget.onPoiTap(poi);
+  }
+
+  void _openPendingNotificationPoi() {
+    final poiId = _pendingNotificationPoiId;
+    if (poiId != null) _openPoiFromNotification(poiId);
+  }
+
+  void _checkPoiGeofences(Position? position) {
+    if (position == null) return;
+
+    final enteredPois = _geofenceTracker.update(
+      pois: _pois,
+      latitude: position.latitude,
+      longitude: position.longitude,
+    );
+    for (final poi in enteredPois) {
+      unawaited(_showPoiNotification(poi));
+    }
+  }
+
+  Future<void> _showPoiNotification(Poi poi) async {
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+    if (!_notificationsAllowed) return;
+
+    try {
+      await _notifications.show(
+        _notificationIdForPoi(poi.id),
+        'Estás cerca de ${poi.name}',
+        'Has llegado a su zona de interés. Toca para descubrir su historia.',
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'poi_geofence',
+            'Puntos de interés cercanos',
+            channelDescription: 'Avisos al llegar a un punto de interés.',
+            importance: Importance.high,
+            priority: Priority.high,
+          ),
+          iOS: DarwinNotificationDetails(
+            presentAlert: true,
+            presentBadge: true,
+            presentSound: true,
+          ),
+        ),
+        payload: poi.id,
+      );
+    } on PlatformException catch (error) {
+      _setNotificationError(
+        'No se pudo mostrar el aviso de ${poi.name}: '
+        '${error.message ?? error.code}',
+      );
+    } on MissingPluginException {
+      _setNotificationError(
+        'Las notificaciones no están disponibles en esta plataforma.',
+      );
+    }
+  }
+
+  void _setNotificationError(String message) {
+    if (!mounted) return;
+    setState(() => _notificationError = message);
+  }
+
+  int _notificationIdForPoi(String poiId) {
+    return poiId.codeUnits.fold<int>(
+      0,
+      (hash, character) => (hash * 31 + character) & 0x7fffffff,
+    );
+  }
+
+  void _moveToPosition(Position position, {double? zoom}) {
     if (_mapReady && _followLocation) {
       _mapController.move(
         LatLng(position.latitude, position.longitude),
-        _mapController.camera.zoom,
+        zoom ?? _mapController.camera.zoom,
+      );
+    }
+  }
+
+  bool _shouldKeepMicullaMapCentered(Position position) {
+    if (!widget.offlinePackageManager.hasMicullaMap) return false;
+    for (final poi in widget.offlinePackageManager.offlinePois) {
+      if (poi.name.toLowerCase().contains('miculla')) {
+        return distanceToPoiKm(
+              poi,
+              latitude: position.latitude,
+              longitude: position.longitude,
+            ) >
+            3;
+      }
+    }
+    return false;
+  }
+
+  void _onMapReady() {
+    _mapReady = true;
+    final position = _currentPosition;
+    if (position != null && !_shouldKeepMicullaMapCentered(position)) {
+      _moveToPosition(
+        position,
+        zoom: _simulateLocation ? _simulatedZoom : null,
       );
     }
   }
@@ -225,8 +537,11 @@ class _MapPageState extends State<MapPage> {
                 controller: _mapController,
                 pois: visiblePois,
                 position: position,
+                offlinePackageManager: widget.offlinePackageManager,
+                offlineMapTileRoot: _offlineMapTileRoot,
+                offlineMapTheme: _offlineMapTheme,
                 enabled: widget.isActive,
-                onMapReady: () => _mapReady = true,
+                onMapReady: _onMapReady,
                 onPositionChanged: (hasGesture) {
                   if (hasGesture) _followLocation = false;
                 },
@@ -248,6 +563,10 @@ class _MapPageState extends State<MapPage> {
                   message: position == null
                       ? 'Activa tu ubicación para ver tu posición en tiempo real '
                             'y descubrir puntos en un radio de 25 km.'
+                      : _simulateLocation
+                      ? 'Ubicación simulada · ${position.latitude.toStringAsFixed(7)}, '
+                            '${position.longitude.toStringAsFixed(7)} · ${visiblePois.length} '
+                            'puntos en un radio de 25 km.'
                       : 'Ubicación en tiempo real · ${visiblePois.length} '
                             'puntos en un radio de 25 km.',
                   actionLabel: _isLoadingLocation
@@ -264,6 +583,15 @@ class _MapPageState extends State<MapPage> {
                           _moveToPosition(position);
                         },
                 ),
+              if (_notificationError != null) ...[
+                const SizedBox(height: 8),
+                _MapMessage(
+                  icon: Icons.notifications_off_outlined,
+                  message: _notificationError!,
+                  actionLabel: '',
+                  onAction: null,
+                ),
+              ],
               if (_isLoadingCatalog) ...[
                 const SizedBox(height: 12),
                 const LinearProgressIndicator(),
@@ -272,6 +600,13 @@ class _MapPageState extends State<MapPage> {
                 const SizedBox(height: 10),
                 Text(
                   _catalogError!,
+                  style: const TextStyle(color: _clayDark, fontSize: 12),
+                ),
+              ],
+              if (_offlineMapStyleError != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _offlineMapStyleError!,
                   style: const TextStyle(color: _clayDark, fontSize: 12),
                 ),
               ],
@@ -322,6 +657,9 @@ class _InteractiveMap extends StatelessWidget {
     required this.controller,
     required this.pois,
     required this.position,
+    required this.offlinePackageManager,
+    required this.offlineMapTileRoot,
+    required this.offlineMapTheme,
     required this.enabled,
     required this.onMapReady,
     required this.onPositionChanged,
@@ -331,6 +669,9 @@ class _InteractiveMap extends StatelessWidget {
   final MapController controller;
   final List<Poi> pois;
   final Position? position;
+  final OfflinePackageManager offlinePackageManager;
+  final String? offlineMapTileRoot;
+  final vector_renderer.Theme? offlineMapTheme;
   final bool enabled;
   final VoidCallback onMapReady;
   final ValueChanged<bool> onPositionChanged;
@@ -338,6 +679,17 @@ class _InteractiveMap extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Poi? micullaPoi;
+    for (final poi in offlinePackageManager.offlinePois) {
+      if (poi.name.toLowerCase().contains('miculla')) {
+        micullaPoi = poi;
+        break;
+      }
+    }
+    final showOfflineMap =
+        offlinePackageManager.hasMicullaMap &&
+        offlineMapTileRoot != null &&
+        offlineMapTheme != null;
     return Container(
       height: 360,
       clipBehavior: Clip.antiAlias,
@@ -352,20 +704,33 @@ class _InteractiveMap extends StatelessWidget {
                 FlutterMap(
                   mapController: controller,
                   options: MapOptions(
-                    initialCenter: _tacnaCenter,
-                    initialZoom: 10.5,
-                    minZoom: 4,
+                    initialCenter: showOfflineMap && micullaPoi != null
+                        ? LatLng(micullaPoi.latitude, micullaPoi.longitude)
+                        : _tacnaCenter,
+                    initialZoom: showOfflineMap ? 14 : 10.5,
+                    minZoom: showOfflineMap ? 10 : 4,
                     maxZoom: 18,
                     onMapReady: onMapReady,
                     onPositionChanged: (_, hasGesture) =>
                         onPositionChanged(hasGesture),
                   ),
                   children: [
-                    TileLayer(
-                      urlTemplate:
-                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                      userAgentPackageName: 'com.example.traveltac_mobile',
-                    ),
+                    if (showOfflineMap)
+                      VectorTileLayer(
+                        tileProviders: TileProviders({
+                          'openmaptiles': OfflineFileVectorTileProvider(
+                            root: offlineMapTileRoot!,
+                          ),
+                        }),
+                        theme: offlineMapTheme!,
+                        layerMode: VectorTileLayerMode.vector,
+                      )
+                    else
+                      TileLayer(
+                        urlTemplate:
+                            'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                        userAgentPackageName: 'com.example.traveltac_mobile',
+                      ),
                     MarkerLayer(
                       markers: [
                         ...pois.map(
@@ -401,16 +766,23 @@ class _InteractiveMap extends StatelessWidget {
                     color: Colors.white.withValues(alpha: 0.9),
                     borderRadius: BorderRadius.circular(5),
                     child: InkWell(
-                      onTap: _openOpenStreetMapCopyright,
+                      onTap: showOfflineMap
+                          ? _openOpenFreeMapAttribution
+                          : _openOpenStreetMapCopyright,
                       borderRadius: BorderRadius.circular(5),
-                      child: const Padding(
+                      child: Padding(
                         padding: EdgeInsets.symmetric(
                           horizontal: 6,
                           vertical: 3,
                         ),
                         child: Text(
-                          '© OpenStreetMap contributors',
-                          style: TextStyle(color: Colors.black87, fontSize: 10),
+                          showOfflineMap
+                              ? '© OpenStreetMap · OpenMapTiles · OpenFreeMap'
+                              : '© OpenStreetMap contributors',
+                          style: const TextStyle(
+                            color: Colors.black87,
+                            fontSize: 10,
+                          ),
                         ),
                       ),
                     ),
@@ -431,6 +803,13 @@ class _InteractiveMap extends StatelessWidget {
 Future<void> _openOpenStreetMapCopyright() async {
   await launchUrl(
     Uri.parse('https://www.openstreetmap.org/copyright'),
+    mode: LaunchMode.externalApplication,
+  );
+}
+
+Future<void> _openOpenFreeMapAttribution() async {
+  await launchUrl(
+    Uri.parse('https://openfreemap.org/'),
     mode: LaunchMode.externalApplication,
   );
 }
