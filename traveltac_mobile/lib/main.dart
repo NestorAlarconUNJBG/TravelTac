@@ -12,10 +12,12 @@ import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:vector_map_tiles/vector_map_tiles.dart';
-import 'package:vector_tile_renderer/vector_tile_renderer.dart' as vector_renderer;
+import 'package:vector_tile_renderer/vector_tile_renderer.dart'
+    as vector_renderer;
 
 import 'data/public_catalog_repository.dart';
 import 'data/offline_package_manager.dart';
+import 'data/review_repository.dart';
 import 'models/poi.dart';
 import 'utils/offline_asset_store.dart';
 import 'utils/poi_geofence_tracker.dart';
@@ -38,6 +40,7 @@ Future<void> main() async {
   const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
   const supabaseAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
   CatalogRepository? catalogRepository;
+  ReviewRepository? reviewRepository;
   String? configurationError;
 
   if (supabaseUrl.isEmpty || supabaseAnonKey.isEmpty) {
@@ -49,11 +52,13 @@ Future<void> main() async {
       publishableKey: supabaseAnonKey,
     );
     catalogRepository = SupabaseCatalogRepository(Supabase.instance.client);
+    reviewRepository = SupabaseReviewRepository(Supabase.instance.client);
   }
 
   runApp(
     TravelTacApp(
       catalogRepository: catalogRepository,
+      reviewRepository: reviewRepository,
       catalogConfigurationError: configurationError,
     ),
   );

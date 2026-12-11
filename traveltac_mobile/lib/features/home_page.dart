@@ -5,11 +5,13 @@ const _splashDuration = Duration(milliseconds: 1500);
 class TravelTacHome extends StatefulWidget {
   const TravelTacHome({
     this.catalogRepository,
+    this.reviewRepository,
     this.catalogConfigurationError,
     super.key,
   });
 
   final CatalogRepository? catalogRepository;
+  final ReviewRepository? reviewRepository;
   final String? catalogConfigurationError;
 
   @override
@@ -67,6 +69,7 @@ class _TravelTacHomeState extends State<TravelTacHome> {
           poi: poiToOpen,
           isDownloaded: offlinePoi != null,
           onDownload: _startOfflinePackageDownload,
+          reviewRepository: widget.reviewRepository,
         ),
       ),
     );
@@ -112,7 +115,6 @@ class _TravelTacHomeState extends State<TravelTacHome> {
         configurationError: widget.catalogConfigurationError,
         onPoiTap: _openPoi,
       ),
-      const PreferencesPage(),
     ];
 
     return Scaffold(
@@ -144,11 +146,6 @@ class _TravelTacHomeState extends State<TravelTacHome> {
             icon: Icon(Icons.download_outlined),
             selectedIcon: Icon(Icons.download_rounded),
             label: 'Offline',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.tune_rounded),
-            selectedIcon: Icon(Icons.tune_rounded),
-            label: 'Ajustes',
           ),
         ],
       ),
@@ -289,7 +286,9 @@ class _HomePageState extends State<HomePage> {
     final catalog = _catalog;
     final pois = catalog?.pois ?? const <Poi>[];
     final categories = catalog?.categories ?? const <String>[];
-    final featured = pois.isEmpty ? null : pois.first;
+    final featured = pois.isEmpty
+        ? null
+        : pois.firstWhere((poi) => poi.id == '30', orElse: () => pois.first);
     final otherPois = featured == null
         ? const <Poi>[]
         : pois.where((poi) => poi.id != featured.id).take(4);
@@ -403,6 +402,7 @@ class _HomePageState extends State<HomePage> {
                 ),
                 const SizedBox(height: 13),
                 _FeaturedPoiCard(
+                  key: ValueKey('home-featured-poi-${featured.id}'),
                   poi: featured,
                   onTap: () => widget.onPoiTap(featured),
                 ),
@@ -471,7 +471,7 @@ class _SectionHeading extends StatelessWidget {
 }
 
 class _FeaturedPoiCard extends StatelessWidget {
-  const _FeaturedPoiCard({required this.poi, required this.onTap});
+  const _FeaturedPoiCard({required this.poi, required this.onTap, super.key});
 
   final Poi poi;
   final VoidCallback onTap;

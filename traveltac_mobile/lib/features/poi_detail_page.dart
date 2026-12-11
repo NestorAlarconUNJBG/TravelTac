@@ -7,12 +7,14 @@ class PoiDetailPage extends StatefulWidget {
     required this.poi,
     required this.isDownloaded,
     required this.onDownload,
+    this.reviewRepository,
     super.key,
   });
 
   final Poi poi;
   final bool isDownloaded;
   final VoidCallback onDownload;
+  final ReviewRepository? reviewRepository;
 
   @override
   State<PoiDetailPage> createState() => _PoiDetailPageState();
@@ -20,8 +22,12 @@ class PoiDetailPage extends StatefulWidget {
 
 class _PoiDetailPageState extends State<PoiDetailPage> {
   late bool _isDownloaded;
+  final _reviewNameController = TextEditingController();
   final _reviewController = TextEditingController();
-  final List<String> _demoReviews = [];
+  List<PoiReview> _reviews = const [];
+  bool _isLoadingReviews = false;
+  bool _isSubmittingReview = false;
+  String? _reviewsError;
   final _audioPlayer = AudioPlayer();
   final _offlineAssetStore = OfflineAssetStore();
   final _audioHttpClient = HttpClient();
@@ -43,6 +49,7 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
   void initState() {
     super.initState();
     _isDownloaded = widget.isDownloaded;
+    if (widget.reviewRepository != null) unawaited(_loadReviews());
     unawaited(_loadCachedAudio());
     _audioStateSubscription = _audioPlayer.onPlayerStateChanged.listen((state) {
       if (!mounted) return;
@@ -69,6 +76,7 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
 
   @override
   void dispose() {
+    _reviewNameController.dispose();
     _reviewController.dispose();
     unawaited(_audioStateSubscription?.cancel());
     unawaited(_audioPositionSubscription?.cancel());
@@ -186,8 +194,37 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
     return '$minutes:$seconds';
   }
 
-  void _submitReview() {
+  Future<void> _loadReviews() async {
+    final repository = widget.reviewRepository;
+    if (repository == null) return;
+
+    setState(() {
+      _isLoadingReviews = true;
+      _reviewsError = null;
+    });
+    try {
+      final reviews = await repository.fetchApprovedReviews(widget.poi.id);
+      if (!mounted) return;
+      setState(() => _reviews = reviews);
+    } catch (error) {
+      if (!mounted) return;
+      setState(
+        () => _reviewsError = 'No se pudieron cargar las reseñas: $error',
+      );
+    } finally {
+      if (mounted) setState(() => _isLoadingReviews = false);
+    }
+  }
+
+  Future<void> _submitReview() async {
+    final authorName = _reviewNameController.text.trim();
     final comment = _reviewController.text.trim();
+    if (authorName.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Escribe tu nombre antes de enviarlo.')),
+      );
+      return;
+    }
     if (comment.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -196,16 +233,42 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
       );
       return;
     }
-    setState(() {
-      _demoReviews.insert(0, '$_rating/5 · $comment');
+    final repository = widget.reviewRepository;
+    if (repository == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Conéctate a Supabase para enviar una reseña.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isSubmittingReview = true);
+    try {
+      await repository.submitReview(
+        poiId: widget.poi.id,
+        authorName: authorName,
+        rating: _rating,
+        comment: comment,
+      );
+      if (!mounted) return;
+      _reviewNameController.clear();
       _reviewController.clear();
-      _rating = 5;
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Reseña añadida solo a esta vista de demostración.'),
-      ),
-    );
+      setState(() => _rating = 5);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Reseña enviada. Aparecerá cuando sea aprobada.'),
+        ),
+      );
+      await _loadReviews();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo enviar la reseña: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _isSubmittingReview = false);
+    }
   }
 
   @override
@@ -406,9 +469,7 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
-                  onPressed: _isDownloaded
-                      ? null
-                      : widget.onDownload,
+                  onPressed: _isDownloaded ? null : widget.onDownload,
                   icon: Icon(
                     _isDownloaded
                         ? Icons.check_circle_outline_rounded
@@ -430,15 +491,21 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
           ),
           const SizedBox(height: 14),
           _ReviewForm(
+            nameController: _reviewNameController,
             controller: _reviewController,
             rating: _rating,
-            reviews: _demoReviews,
+            reviews: _reviews,
+            isLoading: _isLoadingReviews,
+            isSubmitting: _isSubmittingReview,
+            error: _reviewsError,
+            canSubmit: widget.reviewRepository != null,
             onRatingChanged: (rating) => setState(() => _rating = rating),
             onSubmit: _submitReview,
+            onRetry: _loadReviews,
           ),
           const SizedBox(height: 18),
           const Text(
-            'Las reseñas aún son demostrativas.',
+            'Las reseñas enviadas se mostrarán después de su aprobación.',
             textAlign: TextAlign.center,
             style: TextStyle(color: _muted, fontSize: 11),
           ),
@@ -571,18 +638,30 @@ class _PoiImagePlaceholder extends StatelessWidget {
 
 class _ReviewForm extends StatelessWidget {
   const _ReviewForm({
+    required this.nameController,
     required this.controller,
     required this.rating,
     required this.reviews,
+    required this.isLoading,
+    required this.isSubmitting,
+    required this.error,
+    required this.canSubmit,
     required this.onRatingChanged,
     required this.onSubmit,
+    required this.onRetry,
   });
 
+  final TextEditingController nameController;
   final TextEditingController controller;
   final int rating;
-  final List<String> reviews;
+  final List<PoiReview> reviews;
+  final bool isLoading;
+  final bool isSubmitting;
+  final String? error;
+  final bool canSubmit;
   final ValueChanged<int> onRatingChanged;
-  final VoidCallback onSubmit;
+  final VoidCallback? onSubmit;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -612,6 +691,17 @@ class _ReviewForm extends StatelessWidget {
           ),
         ),
         TextField(
+          key: const Key('review-author-name'),
+          controller: nameController,
+          maxLength: 80,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(
+            labelText: 'Tu nombre',
+            hintText: '¿Cómo te llamas?',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        TextField(
           key: const Key('review-comment'),
           controller: controller,
           maxLines: 3,
@@ -625,18 +715,42 @@ class _ReviewForm extends StatelessWidget {
         SizedBox(
           width: double.infinity,
           child: FilledButton.icon(
-            onPressed: onSubmit,
-            icon: const Icon(Icons.send_rounded),
-            label: const Text('Enviar reseña de prueba'),
+            onPressed: isSubmitting ? null : onSubmit,
+            icon: isSubmitting
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.send_rounded),
+            label: Text(isSubmitting ? 'Enviando…' : 'Enviar reseña'),
           ),
         ),
         const SizedBox(height: 6),
-        const _DemoDataNotice(
-          message:
-              'Las reseñas no se publican ni se envían a un servidor en esta '
-              'demostración.',
+        Text(
+          canSubmit
+              ? 'Tu reseña será revisada antes de publicarse.'
+              : 'Configura Supabase para poder enviar reseñas.',
+          style: const TextStyle(color: _muted, fontSize: 12),
         ),
-        if (reviews.isNotEmpty) ...[
+        if (isLoading) ...[
+          const SizedBox(height: 12),
+          const Center(child: CircularProgressIndicator()),
+        ] else if (error != null) ...[
+          const SizedBox(height: 12),
+          Text(error!, style: const TextStyle(color: _clayDark)),
+          TextButton.icon(
+            onPressed: onRetry,
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('Reintentar'),
+          ),
+        ] else if (reviews.isEmpty) ...[
+          const SizedBox(height: 12),
+          const Text(
+            'Todavía no hay reseñas aprobadas.',
+            style: TextStyle(color: _muted),
+          ),
+        ] else ...[
           const SizedBox(height: 13),
           const Divider(),
           for (final review in reviews)
@@ -646,8 +760,13 @@ class _ReviewForm extends StatelessWidget {
                 backgroundColor: _sand,
                 child: Icon(Icons.person_outline, color: _clayDark),
               ),
-              title: Text(review),
-              subtitle: const Text('Vista previa local'),
+              title: Text('${review.rating}/5 · ${review.authorName}'),
+              subtitle: Text(
+                '${review.comment}\nPublicado el '
+                '${review.createdAt.day.toString().padLeft(2, '0')}/'
+                '${review.createdAt.month.toString().padLeft(2, '0')}/'
+                '${review.createdAt.year}',
+              ),
             ),
         ],
       ],
