@@ -1,6 +1,6 @@
 part of '../main.dart';
 
-const _splashDuration = Duration(milliseconds: 900);
+const _splashDuration = Duration(milliseconds: 1500);
 
 class TravelTacHome extends StatefulWidget {
   const TravelTacHome({
@@ -20,14 +20,18 @@ class _TravelTacHomeState extends State<TravelTacHome> {
   int _tabIndex = 0;
   String _query = '';
   String _category = 'Todos';
-  final Set<String> _downloadedPois = {};
   final _exploreController = TextEditingController();
+  late final OfflinePackageManager _offlinePackageManager;
   Timer? _splashTimer;
   bool _showSplash = true;
 
   @override
   void initState() {
     super.initState();
+    _offlinePackageManager = OfflinePackageManager(
+      catalogRepository: widget.catalogRepository,
+    );
+    unawaited(_offlinePackageManager.load());
     _splashTimer = Timer(_splashDuration, () {
       if (mounted) setState(() => _showSplash = false);
     });
@@ -37,6 +41,7 @@ class _TravelTacHomeState extends State<TravelTacHome> {
   void dispose() {
     _splashTimer?.cancel();
     _exploreController.dispose();
+    _offlinePackageManager.dispose();
     super.dispose();
   }
 
@@ -48,17 +53,29 @@ class _TravelTacHomeState extends State<TravelTacHome> {
   }
 
   void _openPoi(Poi poi) {
+    Poi? offlinePoi;
+    for (final item in _offlinePackageManager.offlinePois) {
+      if (item.id == poi.id) {
+        offlinePoi = item;
+        break;
+      }
+    }
+    final poiToOpen = offlinePoi ?? poi;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (context) => PoiDetailPage(
-          poi: poi,
-          isDownloaded: _downloadedPois.contains(poi.name),
-          onDownload: () {
-            setState(() => _downloadedPois.add(poi.name));
-          },
+          poi: poiToOpen,
+          isDownloaded: offlinePoi != null,
+          onDownload: _startOfflinePackageDownload,
         ),
       ),
     );
+  }
+
+  void _startOfflinePackageDownload() {
+    Navigator.of(context).pop();
+    setState(() => _tabIndex = 3);
+    unawaited(_offlinePackageManager.downloadPackage());
   }
 
   @override
@@ -86,14 +103,13 @@ class _TravelTacHomeState extends State<TravelTacHome> {
       ),
       MapPage(
         catalogRepository: widget.catalogRepository,
+        offlinePackageManager: _offlinePackageManager,
         isActive: _tabIndex == 2,
         onPoiTap: _openPoi,
       ),
       DownloadsPage(
-        downloadedPois: _samplePois
-            .where((poi) => _downloadedPois.contains(poi.name))
-            .toList(),
-        onDownload: (poi) => setState(() => _downloadedPois.add(poi.name)),
+        offlinePackageManager: _offlinePackageManager,
+        configurationError: widget.catalogConfigurationError,
         onPoiTap: _openPoi,
       ),
       const PreferencesPage(),

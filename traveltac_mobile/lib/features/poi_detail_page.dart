@@ -23,7 +23,7 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
   final _reviewController = TextEditingController();
   final List<String> _demoReviews = [];
   final _audioPlayer = AudioPlayer();
-  final _audioGuideCache = AudioGuideCache();
+  final _offlineAssetStore = OfflineAssetStore();
   final _audioHttpClient = HttpClient();
   StreamSubscription<PlayerState>? _audioStateSubscription;
   StreamSubscription<Duration>? _audioPositionSubscription;
@@ -83,9 +83,9 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
     if (audioUrl == null) return;
 
     try {
-      final cachedFile = await _audioGuideCache.findCachedFile(
-        widget.poi.id,
+      final cachedFile = await _offlineAssetStore.findCachedAsset(
         audioUrl,
+        poiId: widget.poi.id,
       );
       if (!mounted || cachedFile == null) return;
       setState(() {
@@ -122,9 +122,9 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
             _audioBytesDownloaded = 0;
             _audioTotalBytes = null;
           });
-          audioFile = await _audioGuideCache.download(
-            widget.poi.id,
+          audioFile = await _offlineAssetStore.download(
             audioUrl,
+            poiId: widget.poi.id,
             client: _audioHttpClient,
             onProgress: (downloaded, total) {
               if (!mounted) return;
@@ -389,6 +389,7 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
             const SizedBox(height: 14),
             _PoiImageCarousel(
               imageUrls: poi.supplementaryImageUrls,
+              localAssetPaths: poi.localAssetPaths,
               color: poi.color,
             ),
           ],
@@ -398,7 +399,7 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
             icon: Icons.download_rounded,
             children: [
               const Text(
-                'El audio se guarda automáticamente al reproducirlo. El texto y las imágenes aún no se descargan.',
+                'La audioguía se guarda al reproducirla. El paquete de la pestaña Offline incluye todos los audios, imágenes y el mapa de Miculla.',
                 style: TextStyle(color: _muted),
               ),
               const SizedBox(height: 10),
@@ -407,10 +408,7 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
                 child: OutlinedButton.icon(
                   onPressed: _isDownloaded
                       ? null
-                      : () {
-                          widget.onDownload();
-                          setState(() => _isDownloaded = true);
-                        },
+                      : widget.onDownload,
                   icon: Icon(
                     _isDownloaded
                         ? Icons.check_circle_outline_rounded
@@ -418,15 +416,15 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
                   ),
                   label: Text(
                     _isDownloaded
-                        ? 'Paquete marcado en esta demostración'
-                        : 'Simular descarga del paquete',
+                        ? 'Incluido en el paquete offline'
+                        : 'Descargar paquete offline completo',
                   ),
                 ),
               ),
               const _DemoDataNotice(
                 message:
-                    'El archivo de audio se conserva en el dispositivo hasta '
-                    'que se desinstale la app o se borren sus datos.',
+                    'Los archivos se conservan en el almacenamiento de la app '
+                    'hasta que se eliminen sus datos o se desinstale.',
               ),
             ],
           ),
@@ -440,7 +438,7 @@ class _PoiDetailPageState extends State<PoiDetailPage> {
           ),
           const SizedBox(height: 18),
           const Text(
-            'Las reseñas y las descargas sin conexión aún son demostrativas.',
+            'Las reseñas aún son demostrativas.',
             textAlign: TextAlign.center,
             style: TextStyle(color: _muted, fontSize: 11),
           ),
@@ -457,6 +455,8 @@ class _PoiCoverImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final imageUrl = poi.coverImageUrl;
+    final localPath = imageUrl == null ? null : poi.localAssetPaths[imageUrl];
     return Container(
       height: 210,
       clipBehavior: Clip.antiAlias,
@@ -464,10 +464,16 @@ class _PoiCoverImage extends StatelessWidget {
         color: poi.color,
         borderRadius: BorderRadius.circular(24),
       ),
-      child: poi.coverImageUrl == null
+      child: imageUrl == null
           ? _PoiImagePlaceholder(icon: poi.icon)
+          : localPath != null
+          ? Image.file(
+              File(localPath),
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => _PoiImagePlaceholder(icon: poi.icon),
+            )
           : Image.network(
-              poi.coverImageUrl!,
+              imageUrl,
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) => _PoiImagePlaceholder(icon: poi.icon),
             ),
@@ -476,9 +482,14 @@ class _PoiCoverImage extends StatelessWidget {
 }
 
 class _PoiImageCarousel extends StatelessWidget {
-  const _PoiImageCarousel({required this.imageUrls, required this.color});
+  const _PoiImageCarousel({
+    required this.imageUrls,
+    required this.localAssetPaths,
+    required this.color,
+  });
 
   final List<String> imageUrls;
+  final Map<String, String> localAssetPaths;
   final Color color;
 
   @override
@@ -509,19 +520,34 @@ class _PoiImageCarousel extends StatelessWidget {
               borderRadius: BorderRadius.circular(16),
               child: SizedBox(
                 width: 220,
-                child: Image.network(
-                  imageUrls[index],
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => _PoiImagePlaceholder(
-                    icon: Icons.broken_image_outlined,
-                    backgroundColor: color,
-                  ),
-                ),
+                child: _imageFor(imageUrls[index], color),
               ),
             ),
           ),
         ),
       ],
+    );
+  }
+
+  Widget _imageFor(String imageUrl, Color color) {
+    final localPath = localAssetPaths[imageUrl];
+    if (localPath != null) {
+      return Image.file(
+        File(localPath),
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => _PoiImagePlaceholder(
+          icon: Icons.broken_image_outlined,
+          backgroundColor: color,
+        ),
+      );
+    }
+    return Image.network(
+      imageUrl,
+      fit: BoxFit.cover,
+      errorBuilder: (_, _, _) => _PoiImagePlaceholder(
+        icon: Icons.broken_image_outlined,
+        backgroundColor: color,
+      ),
     );
   }
 }

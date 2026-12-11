@@ -211,7 +211,10 @@ void main() {
     expect(find.byKey(const Key('travel-tac-splash')), findsOneWidget);
     expect(find.text('Descubre Tacna'), findsNothing);
 
-    await tester.pump(const Duration(milliseconds: 900));
+    await tester.pump(const Duration(milliseconds: 1000));
+    expect(find.byKey(const Key('travel-tac-splash')), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 500));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('travel-tac-splash')), findsNothing);
@@ -318,7 +321,7 @@ void main() {
     );
   });
 
-  testWidgets('map markers and offline downloads open the expected sections', (
+  testWidgets('map markers and offline page show the expected sections', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(_testApp());
@@ -341,17 +344,9 @@ void main() {
 
     await tester.tap(find.text('Offline').last);
     await tester.pumpAndSettle();
-    final downloadButton = find.byKey(
-      const ValueKey('download-Complejo Arqueológico de Miculla'),
-    );
-    await tester.ensureVisible(downloadButton);
-    await tester.pumpAndSettle();
-    await tester.tap(downloadButton);
-    await tester.pumpAndSettle();
-
-    await tester.drag(find.byType(CustomScrollView).last, const Offset(0, 800));
-    await tester.pumpAndSettle();
-    expect(find.text('Paquetes en este dispositivo (1)'), findsOneWidget);
+    expect(find.text('Contenido offline'), findsOneWidget);
+    expect(find.text('Puntos disponibles sin conexión (0)'), findsOneWidget);
+    expect(find.text('Descargar para usar sin conexión'), findsOneWidget);
   });
 
   testWidgets('a POI review can be previewed locally', (

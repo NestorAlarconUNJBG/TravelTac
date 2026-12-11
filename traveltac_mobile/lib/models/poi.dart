@@ -16,6 +16,10 @@ class Poi {
     this.story,
     this.coverImageUrl,
     this.audioUrl,
+    this.audioUrls = const [],
+    this.imageUrls = const [],
+    this.mediaAssets = const [],
+    this.localAssetPaths = const {},
     this.supplementaryImageUrls = const [],
   });
 
@@ -29,7 +33,9 @@ class Poi {
     final geofenceRadiusMeters = _geofenceRadius(row['radio_geocerca_m']);
     final category = categoryName.isEmpty ? 'Sin categoría' : categoryName;
     String? coverImageUrl;
-    String? audioUrl;
+    final audioUrls = <String>[];
+    final imageUrls = <String>[];
+    final mediaAssets = <PoiMediaAsset>[];
     final supplementaryImageUrls = <String>[];
 
     for (final media in mediaRows) {
@@ -49,11 +55,20 @@ class Poi {
           type.contains('complementaria');
 
       if (isAudio) {
-        audioUrl ??= url;
-      } else if (isCover) {
-        coverImageUrl ??= url;
-      } else if (isImage) {
-        supplementaryImageUrls.add(url);
+        if (!audioUrls.contains(url)) {
+          audioUrls.add(url);
+          mediaAssets.add(PoiMediaAsset(url: url, type: PoiMediaType.audio));
+        }
+      } else if (isCover || isImage) {
+        if (!imageUrls.contains(url)) {
+          imageUrls.add(url);
+          mediaAssets.add(PoiMediaAsset(url: url, type: PoiMediaType.image));
+        }
+        if (isCover) {
+          coverImageUrl ??= url;
+        } else if (!supplementaryImageUrls.contains(url)) {
+          supplementaryImageUrls.add(url);
+        }
       }
     }
 
@@ -68,13 +83,40 @@ class Poi {
           'Este atractivo aún no tiene una descripción publicada.',
       story: _optionalText(row['historia_completa']),
       coverImageUrl: coverImageUrl,
-      audioUrl: audioUrl,
+      audioUrl: audioUrls.isEmpty ? null : audioUrls.first,
+      audioUrls: audioUrls,
+      imageUrls: imageUrls,
+      mediaAssets: mediaAssets,
       supplementaryImageUrls: supplementaryImageUrls,
       icon: _categoryIcon(category),
       color: _categoryColor(category),
       latitude: latitude,
       longitude: longitude,
       geofenceRadiusMeters: geofenceRadiusMeters,
+    );
+  }
+
+  factory Poi.fromOfflineJson(Map<String, dynamic> json) {
+    return Poi(
+      id: _requiredText(json['id'], 'id'),
+      name: _requiredText(json['name'], 'name'),
+      category: _requiredText(json['category'], 'category'),
+      location: _requiredText(json['location'], 'location'),
+      description: _requiredText(json['description'], 'description'),
+      icon: _categoryIcon(json['category'].toString()),
+      color: _categoryColor(json['category'].toString()),
+      latitude: _coordinate(json['latitude'], 'latitude', -90, 90),
+      longitude: _coordinate(json['longitude'], 'longitude', -180, 180),
+      geofenceRadiusMeters: _geofenceRadius(json['geofenceRadiusMeters']),
+      featured: json['featured'] == true,
+      story: _optionalText(json['story']),
+      coverImageUrl: _optionalText(json['coverImageUrl']),
+      audioUrl: _optionalText(json['audioUrl']),
+      audioUrls: _textList(json['audioUrls']),
+      imageUrls: _textList(json['imageUrls']),
+      mediaAssets: _mediaAssetList(json['mediaAssets']),
+      localAssetPaths: _stringMap(json['localAssetPaths']),
+      supplementaryImageUrls: _textList(json['supplementaryImageUrls']),
     );
   }
 
@@ -92,7 +134,118 @@ class Poi {
   final String? story;
   final String? coverImageUrl;
   final String? audioUrl;
+  final List<String> audioUrls;
+  final List<String> imageUrls;
+  final List<PoiMediaAsset> mediaAssets;
+  final Map<String, String> localAssetPaths;
   final List<String> supplementaryImageUrls;
+
+  List<PoiMediaAsset> get downloadableAssets {
+    if (mediaAssets.isNotEmpty) return mediaAssets;
+    return [
+      ...allAudioUrls.map(
+        (url) => PoiMediaAsset(url: url, type: PoiMediaType.audio),
+      ),
+      ...allImageUrls.map(
+        (url) => PoiMediaAsset(url: url, type: PoiMediaType.image),
+      ),
+    ];
+  }
+
+  List<String> get allAudioUrls =>
+      audioUrls.isNotEmpty ? audioUrls : [?audioUrl];
+
+  List<String> get allImageUrls => imageUrls.isNotEmpty
+      ? imageUrls
+      : [?coverImageUrl, ...supplementaryImageUrls];
+
+  Poi copyWith({Map<String, String>? localAssetPaths}) => Poi(
+    id: id,
+    name: name,
+    category: category,
+    location: location,
+    description: description,
+    icon: icon,
+    color: color,
+    latitude: latitude,
+    longitude: longitude,
+    geofenceRadiusMeters: geofenceRadiusMeters,
+    featured: featured,
+    story: story,
+    coverImageUrl: coverImageUrl,
+    audioUrl: audioUrl,
+    audioUrls: audioUrls,
+    imageUrls: imageUrls,
+    mediaAssets: mediaAssets,
+    localAssetPaths: localAssetPaths ?? this.localAssetPaths,
+    supplementaryImageUrls: supplementaryImageUrls,
+  );
+
+  Map<String, Object?> toOfflineJson() => {
+    'id': id,
+    'name': name,
+    'category': category,
+    'location': location,
+    'description': description,
+    'latitude': latitude,
+    'longitude': longitude,
+    'geofenceRadiusMeters': geofenceRadiusMeters,
+    'featured': featured,
+    'story': story,
+    'coverImageUrl': coverImageUrl,
+    'audioUrl': audioUrl,
+    'audioUrls': audioUrls,
+    'imageUrls': imageUrls,
+    'mediaAssets': mediaAssets.map((asset) => asset.toJson()).toList(),
+    'localAssetPaths': localAssetPaths,
+    'supplementaryImageUrls': supplementaryImageUrls,
+  };
+}
+
+enum PoiMediaType { audio, image }
+
+class PoiMediaAsset {
+  const PoiMediaAsset({required this.url, required this.type});
+
+  final String url;
+  final PoiMediaType type;
+
+  Map<String, String> toJson() => {'url': url, 'type': type.name};
+}
+
+List<String> _textList(dynamic value) {
+  if (value is! Iterable) return const [];
+  return value
+      .map((item) => item?.toString().trim() ?? '')
+      .where((item) => item.isNotEmpty)
+      .toList();
+}
+
+List<PoiMediaAsset> _mediaAssetList(dynamic value) {
+  if (value is! Iterable) return const [];
+  final assets = <PoiMediaAsset>[];
+  for (final item in value) {
+    if (item is! Map) continue;
+    final url = _optionalText(item['url']);
+    final typeName = _optionalText(item['type']);
+    if (url == null || typeName == null) continue;
+    for (final type in PoiMediaType.values) {
+      if (type.name == typeName) {
+        assets.add(PoiMediaAsset(url: url, type: type));
+        break;
+      }
+    }
+  }
+  return assets;
+}
+
+Map<String, String> _stringMap(dynamic value) {
+  if (value is! Map) return const {};
+  return {
+    for (final entry in value.entries)
+      if (entry.key is String && entry.value is String)
+        entry.key as String: entry.value as String,
+  };
 }
 
 double _geofenceRadius(dynamic value) {

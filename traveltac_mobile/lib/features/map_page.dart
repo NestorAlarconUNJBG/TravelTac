@@ -3,12 +3,14 @@ part of '../main.dart';
 class MapPage extends StatefulWidget {
   const MapPage({
     required this.catalogRepository,
+    required this.offlinePackageManager,
     required this.isActive,
     required this.onPoiTap,
     super.key,
   });
 
   final CatalogRepository? catalogRepository;
+  final OfflinePackageManager offlinePackageManager;
   final bool isActive;
   final ValueChanged<Poi> onPoiTap;
 
@@ -39,10 +41,15 @@ class _MapPageState extends State<MapPage> {
   bool _notificationsAllowed = true;
   String? _notificationError;
   String? _pendingNotificationPoiId;
+  String? _offlineMapTileRoot;
+  vector_renderer.Theme? _offlineMapTheme;
+  String? _offlineMapStyleError;
 
   @override
   void initState() {
     super.initState();
+    widget.offlinePackageManager.addListener(_onOfflinePackageChanged);
+    unawaited(_loadOfflineMapAssets());
     _loadPois();
     if (Platform.isAndroid || Platform.isIOS) {
       unawaited(_initializeNotifications());
@@ -52,6 +59,11 @@ class _MapPageState extends State<MapPage> {
   @override
   void didUpdateWidget(covariant MapPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.offlinePackageManager != widget.offlinePackageManager) {
+      oldWidget.offlinePackageManager.removeListener(_onOfflinePackageChanged);
+      widget.offlinePackageManager.addListener(_onOfflinePackageChanged);
+      unawaited(_loadOfflineMapAssets());
+    }
     if (widget.isActive && !oldWidget.isActive) {
       _startLocationTracking();
     } else if (!widget.isActive && oldWidget.isActive) {
@@ -63,16 +75,56 @@ class _MapPageState extends State<MapPage> {
 
   @override
   void dispose() {
+    widget.offlinePackageManager.removeListener(_onOfflinePackageChanged);
     _positionSubscription?.cancel();
     _mapController.dispose();
     super.dispose();
+  }
+
+  void _onOfflinePackageChanged() {
+    if (!mounted) return;
+    if (widget.catalogRepository == null &&
+        widget.offlinePackageManager.hasPackage) {
+      setState(() {
+        _pois = widget.offlinePackageManager.offlinePois;
+        _isLoadingCatalog = false;
+      });
+    } else {
+      setState(() {});
+    }
+  }
+
+  Future<void> _loadOfflineMapAssets() async {
+    try {
+      final tileRoot = await widget.offlinePackageManager.micullaTileRoot;
+      final styleJson = jsonDecode(
+        await rootBundle.loadString('assets/miculla_map_style.json'),
+      );
+      if (styleJson is! Map<String, dynamic>) {
+        throw const FormatException('El estilo offline del mapa no es válido.');
+      }
+      final theme = vector_renderer.ThemeReader().read(styleJson);
+      if (!mounted) return;
+      setState(() {
+        _offlineMapTileRoot = tileRoot;
+        _offlineMapTheme = theme;
+        _offlineMapStyleError = null;
+      });
+    } on Exception catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _offlineMapStyleError = 'No se pudo preparar el mapa offline: $error';
+      });
+    }
   }
 
   Future<void> _loadPois() async {
     final repository = widget.catalogRepository;
     if (repository == null) {
       setState(() {
-        _pois = _samplePois;
+        _pois = widget.offlinePackageManager.hasPackage
+            ? widget.offlinePackageManager.offlinePois
+            : _samplePois;
         _isLoadingCatalog = false;
       });
       _openPendingNotificationPoi();
@@ -92,7 +144,10 @@ class _MapPageState extends State<MapPage> {
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _catalogError = 'No se pudieron cargar los puntos: $error';
+        _pois = widget.offlinePackageManager.offlinePois;
+        _catalogError = _pois.isEmpty
+            ? 'No se pudieron cargar los puntos: $error'
+            : 'Sin conexión. Se muestran los puntos descargados.';
       });
     } finally {
       if (mounted) setState(() => _isLoadingCatalog = false);
@@ -126,7 +181,9 @@ class _MapPageState extends State<MapPage> {
           _currentPosition = position;
           _isLoadingLocation = false;
         });
-        _moveToPosition(position, zoom: _simulatedZoom);
+        if (!_shouldKeepMicullaMapCentered(position)) {
+          _moveToPosition(position, zoom: _simulatedZoom);
+        }
         await _initializeNotifications();
         await _requestNotificationPermission();
         _checkPoiGeofences(position);
@@ -173,7 +230,7 @@ class _MapPageState extends State<MapPage> {
         _currentPosition = position;
         _isLoadingLocation = false;
       });
-      _moveToPosition(position);
+      if (!_shouldKeepMicullaMapCentered(position)) _moveToPosition(position);
       await _initializeNotifications();
       await _requestNotificationPermission();
       _checkPoiGeofences(position);
@@ -190,7 +247,9 @@ class _MapPageState extends State<MapPage> {
                 _currentPosition = position;
                 _locationError = null;
               });
-              _moveToPosition(position);
+              if (!_shouldKeepMicullaMapCentered(position)) {
+                _moveToPosition(position);
+              }
               _checkPoiGeofences(position);
             },
             onError: (Object error) {
@@ -414,10 +473,25 @@ class _MapPageState extends State<MapPage> {
     }
   }
 
+  bool _shouldKeepMicullaMapCentered(Position position) {
+    if (!widget.offlinePackageManager.hasMicullaMap) return false;
+    for (final poi in widget.offlinePackageManager.offlinePois) {
+      if (poi.name.toLowerCase().contains('miculla')) {
+        return distanceToPoiKm(
+              poi,
+              latitude: position.latitude,
+              longitude: position.longitude,
+            ) >
+            3;
+      }
+    }
+    return false;
+  }
+
   void _onMapReady() {
     _mapReady = true;
     final position = _currentPosition;
-    if (position != null) {
+    if (position != null && !_shouldKeepMicullaMapCentered(position)) {
       _moveToPosition(
         position,
         zoom: _simulateLocation ? _simulatedZoom : null,
@@ -463,6 +537,9 @@ class _MapPageState extends State<MapPage> {
                 controller: _mapController,
                 pois: visiblePois,
                 position: position,
+                offlinePackageManager: widget.offlinePackageManager,
+                offlineMapTileRoot: _offlineMapTileRoot,
+                offlineMapTheme: _offlineMapTheme,
                 enabled: widget.isActive,
                 onMapReady: _onMapReady,
                 onPositionChanged: (hasGesture) {
@@ -526,6 +603,13 @@ class _MapPageState extends State<MapPage> {
                   style: const TextStyle(color: _clayDark, fontSize: 12),
                 ),
               ],
+              if (_offlineMapStyleError != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  _offlineMapStyleError!,
+                  style: const TextStyle(color: _clayDark, fontSize: 12),
+                ),
+              ],
               const SizedBox(height: 21),
               Text(
                 position == null ? 'Puntos de interés' : 'Puntos cercanos',
@@ -573,6 +657,9 @@ class _InteractiveMap extends StatelessWidget {
     required this.controller,
     required this.pois,
     required this.position,
+    required this.offlinePackageManager,
+    required this.offlineMapTileRoot,
+    required this.offlineMapTheme,
     required this.enabled,
     required this.onMapReady,
     required this.onPositionChanged,
@@ -582,6 +669,9 @@ class _InteractiveMap extends StatelessWidget {
   final MapController controller;
   final List<Poi> pois;
   final Position? position;
+  final OfflinePackageManager offlinePackageManager;
+  final String? offlineMapTileRoot;
+  final vector_renderer.Theme? offlineMapTheme;
   final bool enabled;
   final VoidCallback onMapReady;
   final ValueChanged<bool> onPositionChanged;
@@ -589,6 +679,17 @@ class _InteractiveMap extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Poi? micullaPoi;
+    for (final poi in offlinePackageManager.offlinePois) {
+      if (poi.name.toLowerCase().contains('miculla')) {
+        micullaPoi = poi;
+        break;
+      }
+    }
+    final showOfflineMap =
+        offlinePackageManager.hasMicullaMap &&
+        offlineMapTileRoot != null &&
+        offlineMapTheme != null;
     return Container(
       height: 360,
       clipBehavior: Clip.antiAlias,
@@ -603,20 +704,33 @@ class _InteractiveMap extends StatelessWidget {
                 FlutterMap(
                   mapController: controller,
                   options: MapOptions(
-                    initialCenter: _tacnaCenter,
-                    initialZoom: 10.5,
-                    minZoom: 4,
+                    initialCenter: showOfflineMap && micullaPoi != null
+                        ? LatLng(micullaPoi.latitude, micullaPoi.longitude)
+                        : _tacnaCenter,
+                    initialZoom: showOfflineMap ? 14 : 10.5,
+                    minZoom: showOfflineMap ? 10 : 4,
                     maxZoom: 18,
                     onMapReady: onMapReady,
                     onPositionChanged: (_, hasGesture) =>
                         onPositionChanged(hasGesture),
                   ),
                   children: [
-                    TileLayer(
-                      urlTemplate:
-                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                      userAgentPackageName: 'com.example.traveltac_mobile',
-                    ),
+                    if (showOfflineMap)
+                      VectorTileLayer(
+                        tileProviders: TileProviders({
+                          'openmaptiles': OfflineFileVectorTileProvider(
+                            root: offlineMapTileRoot!,
+                          ),
+                        }),
+                        theme: offlineMapTheme!,
+                        layerMode: VectorTileLayerMode.vector,
+                      )
+                    else
+                      TileLayer(
+                        urlTemplate:
+                            'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                        userAgentPackageName: 'com.example.traveltac_mobile',
+                      ),
                     MarkerLayer(
                       markers: [
                         ...pois.map(
@@ -652,16 +766,23 @@ class _InteractiveMap extends StatelessWidget {
                     color: Colors.white.withValues(alpha: 0.9),
                     borderRadius: BorderRadius.circular(5),
                     child: InkWell(
-                      onTap: _openOpenStreetMapCopyright,
+                      onTap: showOfflineMap
+                          ? _openOpenFreeMapAttribution
+                          : _openOpenStreetMapCopyright,
                       borderRadius: BorderRadius.circular(5),
-                      child: const Padding(
+                      child: Padding(
                         padding: EdgeInsets.symmetric(
                           horizontal: 6,
                           vertical: 3,
                         ),
                         child: Text(
-                          '© OpenStreetMap contributors',
-                          style: TextStyle(color: Colors.black87, fontSize: 10),
+                          showOfflineMap
+                              ? '© OpenStreetMap · OpenMapTiles · OpenFreeMap'
+                              : '© OpenStreetMap contributors',
+                          style: const TextStyle(
+                            color: Colors.black87,
+                            fontSize: 10,
+                          ),
                         ),
                       ),
                     ),
@@ -682,6 +803,13 @@ class _InteractiveMap extends StatelessWidget {
 Future<void> _openOpenStreetMapCopyright() async {
   await launchUrl(
     Uri.parse('https://www.openstreetmap.org/copyright'),
+    mode: LaunchMode.externalApplication,
+  );
+}
+
+Future<void> _openOpenFreeMapAttribution() async {
+  await launchUrl(
+    Uri.parse('https://openfreemap.org/'),
     mode: LaunchMode.externalApplication,
   );
 }

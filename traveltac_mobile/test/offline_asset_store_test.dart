@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:traveltac_mobile/utils/audio_guide_cache.dart';
+import 'package:traveltac_mobile/utils/offline_asset_store.dart';
 
 void main() {
   late Directory tempDirectory;
@@ -31,14 +31,15 @@ void main() {
     await tempDirectory.delete(recursive: true);
   });
 
-  test('downloads the audio once and reuses its local cached file', () async {
-    final cache = AudioGuideCache(directoryProvider: () async => tempDirectory);
-    final audioUrl = 'http://127.0.0.1:${server.port}/guide.mp3';
+  test('downloads an asset once and reuses its local cached file', () async {
+    final store = OfflineAssetStore(
+      directoryProvider: () async => tempDirectory,
+    );
+    final assetUrl = 'http://127.0.0.1:${server.port}/guide.mp3';
     final reportedBytes = <int>[];
 
-    final downloadedFile = await cache.download(
-      'poi-1',
-      audioUrl,
+    final downloadedFile = await store.download(
+      assetUrl,
       client: client,
       onProgress: (downloaded, _) => reportedBytes.add(downloaded),
     );
@@ -47,13 +48,12 @@ void main() {
     expect(reportedBytes, isNotEmpty);
     expect(reportedBytes.last, audioBytes.length);
     expect(
-      (await cache.findCachedFile('poi-1', audioUrl))?.path,
+      (await store.findCachedAsset(assetUrl))?.path,
       downloadedFile.path,
     );
 
-    final reusedFile = await cache.download(
-      'poi-1',
-      audioUrl,
+    final reusedFile = await store.download(
+      assetUrl,
       client: client,
       onProgress: (_, _) {},
     );

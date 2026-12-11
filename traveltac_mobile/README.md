@@ -22,6 +22,14 @@ La pantalla **Inicio** obtiene sus categorías, recomendación y otros puntos de
 
 La sección **Mapa** muestra los puntos publicados de Supabase sobre un mapa interactivo de OpenStreetMap. Al abrirla, solicita permiso para seguir la ubicación del turista en tiempo real y muestra los atractivos dentro de 25 km; el botón de ubicación permite volver a centrar el mapa. Los mosaicos del mapa requieren conexión a internet.
 
+## Preparar el contenido offline
+
+Con conexión a internet y las variables de Supabase configuradas, abre **Offline** y selecciona **Descargar para usar sin conexión**. Se guarda el catálogo publicado, todas las imágenes y audioguías asociadas y un área de mapa alrededor del POI publicado cuyo nombre contiene «Miculla». La pantalla muestra el progreso de recursos y mosaicos, permite cancelar y puede reanudar una descarga incompleta; los archivos que ya existen se reutilizan.
+
+El catálogo y los archivos multimedia se conservan en el almacenamiento privado de la app. Las fichas descargadas usan imágenes locales y la audioguía principal se reproduce desde el archivo local. La descarga necesita conexión y un POI de Miculla publicado en Supabase.
+
+El mapa descargable usa mosaicos vectoriales de OpenFreeMap/OpenMapTiles, con datos de OpenStreetMap, en un radio de 3 km alrededor de Miculla y zoom 10–14. Se limita a 3.000 mosaicos y 50 MB por descarga y hace como máximo cuatro solicitudes en paralelo. Al completar el paquete, la pantalla **Mapa** usa los mosaicos locales y conserva la atribución visible. El resto del mapa continúa usando la capa online existente; la app no descarga masivamente mosaicos raster del servidor público de OpenStreetMap.
+
 Para probar el mapa sin GPS, ejecútalo con `--dart-define=SIMULATE_LOCATION=true`. El mapa usará la posición `-17.8753113, -70.1041246` y un zoom de 17.5 (casi el máximo de 18). Combina esta opción con los `--dart-define` de Supabase si vas a usar el catálogo remoto.
 
 Si faltan las variables de configuración, reinicia la app con los `--dart-define` indicados. Si Supabase no responde o las políticas RLS bloquean la lectura, Explorar muestra el error y permite reintentar; no sustituye el catálogo con datos de ejemplo.
